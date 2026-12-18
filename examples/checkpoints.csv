@@ -1,0 +1,4 @@
+name,station,points,bonus,service_minutes
+Example clock,Bank,45,10,4
+Example mosaic,London Bridge,30,5,4
+Example sculpture,Waterloo,35,0,5

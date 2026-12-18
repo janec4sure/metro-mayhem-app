@@ -1,0 +1,433 @@
+package app.metromayhem
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+
+private val bg=Color(0xff101923)
+private val panel=Color(0xff192633)
+private val raised=Color(0xff213242)
+private val ink=Color(0xffedf4f4)
+private val muted=Color(0xffa5b7c5)
+private val lime=Color(0xffc4f36b)
+private val amber=Color(0xffffc16b)
+private val shape=RoundedCornerShape(20.dp)
+
+@Composable expect fun TrackLocation(enabled:Boolean,onLocation:(Origin)->Unit,onError:(String)->Unit)
+@Composable expect fun LocationAction(onLocation: (Origin)->Unit,onError:(String)->Unit)
+
+@Composable private fun Label(s:String, color:Color=muted) {
+    Text(s,color=color,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.5.sp)
+}
+@Composable private fun Action(s:String, onClick:()->Unit, primary:Boolean=false) {
+    Button(onClick=onClick, colors=ButtonDefaults.buttonColors(containerColor=if(primary) lime else raised,contentColor=if(primary) bg else ink),
+        shape=RoundedCornerShape(14.dp)) { Text(s,fontWeight=FontWeight.Bold) }
+}
+@Composable private fun CardBox(content:@Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxWidth().background(panel,shape).padding(18.dp), verticalArrangement=Arrangement.spacedBy(10.dp), content=content)
+}
+
+@Composable fun RaceApp() {
+    val saved=remember { loadRace() }
+    var points by remember { mutableStateOf(saved?.points ?: demo) }
+    var origin by remember { mutableStateOf(saved?.origin?.let { if(it.name=="Current location") it.copy(name="Last GPS fix") else it } ?: stations.first()) }
+    var deadline by remember { mutableStateOf(saved?.deadline ?: (epochMillis()+300*60_000L)) }
+    var now by remember { mutableStateOf(epochMillis()) }
+    var tab by remember { mutableStateOf(0) }
+    var dialog by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Checkpoint?>(null) }
+    var selected by remember { mutableStateOf<Recommendation?>(null) }
+    var selectedFrom by remember { mutableStateOf(origin.id) }
+    var results by remember { mutableStateOf(emptyList<Recommendation>()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var updated by remember { mutableStateOf(0L) }
+    var refresh by remember { mutableStateOf(0) }
+    var forced by remember { mutableStateOf<String?>(null) }
+    var minutesInput by remember { mutableStateOf("") }
+    var showChoices by remember { mutableStateOf(false) }
+    var tracking by remember { mutableStateOf(false) }
+    var finish by remember { mutableStateOf(saved?.finish) }
+    var buffer by remember { mutableStateOf(saved?.buffer ?: 2) }
+    var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
+    var key by remember { mutableStateOf(saved?.key ?: "") }
+    var live by remember { mutableStateOf<LivePlan?>(null) }
+    val planner=remember(key) { LivePlanner(Transit(key),key.isNotBlank()) }
+    TrackLocation(tracking,{next ->
+        if(locationMoved(origin,next)) origin=next
+    },{tracking=false;message=it})
+    LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key) { saveRace(points,origin,deadline,finish,buffer,reserve,key) }
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner) {
+        busy=true; message=""; results=emptyList(); live=null
+        try {
+            planner.build(origin,points,deadline,buffer,finish,reserve,forced) { snapshot ->
+                live=snapshot
+                results=snapshot.plan.order.mapIndexedNotNull { i,index ->
+                    snapshot.legs[i]?.let { Recommendation(snapshot.points[index],it,0.0) }
+                }
+                updated=snapshot.updated
+                message=if(snapshot.failed>0) "${snapshot.failed} travel estimates unavailable. Refresh to retry."
+                    else if(snapshot.plan.order.isEmpty()) "No checkpoint fits the remaining time."
+                    else ""
+            }
+        } catch (e:CancellationException) { throw e }
+        catch (_:Exception) { message="Can't reach TfL. Check your connection and refresh." }
+        finally { busy=false }
+    }
+    LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy) refresh++ } }
+    val mins=((deadline-now+59999)/60000).coerceAtLeast(0)
+    val seconds=((deadline-now)/1000).coerceAtLeast(0)
+    val score=points.filter { it.done }.sumOf { it.points+it.bonus }
+    val feasible=results
+    val current=feasible.firstOrNull()
+    MaterialTheme(colorScheme=darkColorScheme(primary=lime,background=bg,surface=panel,onBackground=ink,onSurface=ink)) {
+        Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.size(42.dp).background(lime,RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
+                    Text("M",color=bg,fontSize=23.sp,fontWeight=FontWeight.Black)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Metro Mayhem",fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=ink)
+                    Label("LONDON · RACE COMPANION")
+                }
+                TextButton(onClick={ dialog="settings" }) { Text("Race settings",color=lime,fontSize=12.sp) }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp),
+                verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                when(tab) {
+                    0 -> {
+                        Row(Modifier.fillMaxWidth().background(raised,shape).padding(17.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Label("TIME LEFT",lime)
+                                Text("${seconds/3600}h ${(seconds%3600)/60}m",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                            }
+                            Column(horizontalAlignment=Alignment.End) {
+                                Label("SCORE")
+                                Text("$score pts",fontSize=23.sp,fontWeight=FontWeight.Bold,color=ink)
+                            }
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Label("DEPARTING FROM")
+                                Text(origin.name,color=ink,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                                if(tracking) Text("GPS updates on",color=lime,fontSize=12.sp)
+                            }
+                            TextButton(onClick={dialog="origin"}) { Text("Change",color=lime) }
+                        }
+                        if(points == demo) Text("Example checkpoints · Replace these with your race list.",color=amber,fontSize=13.sp)
+                        if(busy && live!=null) Text("Provisional plan · checking ${live!!.checked}/${live!!.total} routes",color=amber,fontSize=12.sp)
+                        Label("NEXT CHECKPOINT",lime)
+                        if(current!=null) {
+                            CardBox {
+                                Label("FIRST IN PLAN",lime)
+                                Text(current.checkpoint.name,fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=ink)
+                                Text(checkpointStation(current.checkpoint),color=muted,fontSize=15.sp)
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                                    Metric("${current.estimate.minutes} min","Journey")
+                                    Metric("${current.checkpoint.points} pts","Base points")
+                                    Metric("+${current.checkpoint.bonus}","Est. bonus")
+                                }
+                                HorizontalDivider(color=raised)
+                                Text("Task time · ${current.checkpoint.service} min",color=muted,fontSize=13.sp)
+                                if(current.estimate.legs.any { it.disrupted }) Text("TfL reports disruption on this route",color=amber,fontSize=14.sp)
+                                Text(current.estimate.legs.joinToString("  →  ") { it.mode.replaceFirstChar { c->c.uppercase() } },color=muted,fontSize=13.sp)
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    Action("View route", { selected=current;selectedFrom=origin.id; dialog="route" },true)
+                                    Action("Done", {
+                                        points=points.map { if(it.id==current.checkpoint.id) it.copy(done=true) else it }
+                                        tracking=false
+                                        forced=null
+                                        origin=Origin(current.checkpoint.station,checkpointStation(current.checkpoint))
+                                    })
+                                }
+                                Text("Plan maximises estimated points within the deadline using available travel estimates.",color=muted,fontSize=12.sp)
+                            }
+                        } else CardBox {
+                            Text(if(busy) "Finding live journeys…" else if(results.isNotEmpty()) "No journey fits the remaining time." else message.ifBlank { "Add a checkpoint to begin." },color=ink)
+                            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=lime)
+                            else Action("Refresh routes",{refresh++})
+                        }
+                        if(live!=null) {
+                            val l=live!!
+                            CardBox {
+                                Label("PLAN SUMMARY",lime)
+                                Text("${l.plan.points} potential pts · ${l.plan.order.size} stops",color=ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
+                                Text("${l.plan.minutes} min including tasks and buffers",color=muted,fontSize=13.sp)
+                                if(l.forecastChecked>0) Text("${l.forecastChecked} onward legs checked at planned times",color=muted,fontSize=12.sp)
+                                Text("${((deadline-now)/60000-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=lime,fontSize=13.sp)
+                                if(busy) {
+                                    LinearProgressIndicator(progress={ if(l.total==0) 1f else l.checked.toFloat()/l.total },color=lime,modifier=Modifier.fillMaxWidth())
+                                    Text("Checking routes · ${l.checked}/${l.total}",color=muted,fontSize=12.sp)
+                                }
+                                if(finish!=null) Text("Finish: ${finish!!.name} · ${l.plan.finishMinutes ?: 0} min + ${reserve} min reserve",color=muted,fontSize=12.sp)
+                            }
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Label("PLANNED STOPS")
+                                Text(if(busy) "Updating…" else if(updated>0) "Updated ${((now-updated)/60000).coerceAtLeast(0)} min ago" else "No live update yet",color=muted,fontSize=12.sp)
+                            }
+                            TextButton(onClick={forced=null;planner.invalidate();refresh++}) { Text("Disruption? Replan",color=lime) }
+                        }
+                        if(message.isNotBlank() && current!=null) Text(message,color=amber,fontSize=13.sp)
+                        feasible.drop(1).forEachIndexed { index,r ->
+                            CardBox {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Text("${index+2}".padStart(2,'0'),color=lime,fontWeight=FontWeight.Bold)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=17.sp)
+                                        Text(checkpointStation(r.checkpoint),color=muted,fontSize=13.sp)
+                                    }
+                                    Text("${r.estimate.minutes}m",color=ink,fontWeight=FontWeight.Bold)
+                                }
+                                TextButton(onClick={selected=r
+                                    selectedFrom=if(index==0) current!!.checkpoint.station else feasible[index].checkpoint.station
+                                    dialog="route"}) { Text("Next leg · ${r.checkpoint.points+r.checkpoint.bonus} pts",color=lime) }
+                            }
+                        }
+                        if(live!=null) {
+                            val l=live!!
+                            CardBox {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Label("DECIDE YOUR NEXT STOP",lime)
+                                        Text("Compare reachable checkpoints",color=ink,fontWeight=FontWeight.Bold)
+                                    }
+                                    TextButton(onClick={showChoices=!showChoices}) {Text(if(showChoices) "Hide" else "Show",color=lime)}
+                                }
+                                if(forced!=null) TextButton(onClick={forced=null}) {Text("Release priority",color=lime)}
+                                if(showChoices) l.points.forEachIndexed { i,p ->
+                                    val route=l.fromOrigin[i]
+                                    if(route!=null && p.id!=current?.checkpoint?.id) {
+                                        HorizontalDivider(color=raised)
+                                        Text(p.name,color=ink,fontWeight=FontWeight.Bold)
+                                        Text("${route.minutes} min travel + ${p.service} min task · ${p.points+p.bonus} potential pts",color=muted,fontSize=13.sp)
+                                        Row {
+                                            TextButton(onClick={selected=Recommendation(p,route,0.0);selectedFrom=origin.id;dialog="route"}) {Text("Route",color=lime)}
+                                            TextButton(onClick={forced=p.id}) {Text("Prioritise next",color=lime)}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text("Powered by the Transport for London Journey Planner API",color=muted,fontSize=11.sp)
+                    }
+                    1 -> {
+                        Label("CHECKPOINT REGISTER",lime)
+                        Text("Your checkpoints",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                        Text("Enter the locations and points from your race briefing.",color=muted)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if(points.size<16) Action("Add checkpoint",{editing=null;dialog="edit"},true)
+                            Action("Import CSV",{dialog="csv"})
+                        }
+                        Text("Up to 16 active checkpoints per plan.",color=muted,fontSize=12.sp)
+                        points.forEach { p ->
+                            CardBox {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.name,color=ink,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                                        Text(checkpointStation(p),color=muted,fontSize=14.sp)
+                                    }
+                                    Label(if(p.done) "DONE" else "${p.points+p.bonus} PTS",lime)
+                                }
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick={points=points.map { if(it.id==p.id) it.copy(done=!it.done) else it }
+                                        if(!p.done) { forced=null;tracking=false;origin=Origin(p.station,checkpointStation(p)) }}) {
+                                        Text(if(p.done) "Undo" else "Mark done",color=lime)
+                                    }
+                                    TextButton(onClick={editing=p;dialog="edit"}) { Text("Edit",color=muted) }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        Label("RACE CONTROL",lime)
+                        Text("Race settings",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                        CardBox {
+                            Text("Time remaining",color=ink,fontWeight=FontWeight.Bold)
+                            Text("$mins minutes",color=lime,fontSize=22.sp)
+                            Row { Action("− 15 min",{deadline-=900000}); Spacer(Modifier.width(8.dp)); Action("+ 15 min",{deadline+=900000}) }
+                            Action("Start a 5-hour window",{deadline=epochMillis()+18000000})
+                            OutlinedTextField(minutesInput,{minutesInput=it.filter(Char::isDigit).take(4)},label={Text("Minutes remaining")},singleLine=true)
+                            TextButton(enabled=minutesInput.toIntOrNull() in 1..1440,onClick={
+                                deadline=epochMillis()+minutesInput.toInt()*60000L;minutesInput=""
+                            }) { Text("Set remaining time",color=lime) }
+                        }
+                        CardBox {
+                            Text("Starting point",color=ink,fontWeight=FontWeight.Bold)
+                            if(tracking) TextButton(onClick={tracking=false}) { Text("Stop GPS updates",color=lime) }
+                            Text(origin.name,color=muted)
+                            Action("Change origin",{dialog="origin"})
+                        }
+                        CardBox {
+                            Text("Checkpoint data",color=ink,fontWeight=FontWeight.Bold)
+                            Text("The initial checkpoints are examples. Replace them with your event's actual list.",color=muted)
+                            Action("Load example checkpoints",{dialog="reset"})
+                        }
+                        CardBox {
+                            Text("Finish and safety",color=ink,fontWeight=FontWeight.Bold)
+                            Text(finish?.name ?: "No required finish set",color=muted)
+                            Action("Choose finish",{dialog="finish"})
+                            if(finish!=null) TextButton(onClick={finish=null}) {Text("Clear finish",color=lime)}
+                            Text("Journey buffer · $buffer min",color=ink)
+                            Row { Action("−",{buffer=(buffer-1).coerceAtLeast(0)}); Action("+",{buffer=(buffer+1).coerceAtMost(30)}) }
+                            Text("Finish reserve · $reserve min",color=ink)
+                            Row { Action("−",{reserve=(reserve-5).coerceAtLeast(0)}); Action("+",{reserve=(reserve+5).coerceAtMost(120)}) }
+                        }
+                        CardBox {
+                            Text("TfL subscription key",color=ink,fontWeight=FontWeight.Bold)
+                            Text(if(key.isBlank()) "Anonymous access" else "Subscription key configured",color=muted)
+                            Action("Configure key",{dialog="key"})
+                            Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
+                        }
+                        Text("Journey times come from TfL and may change. Follow event rules and station guidance.",color=muted,fontSize=13.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(Modifier.fillMaxWidth().background(panel).padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                listOf("Race","Checkpoints","Settings").forEachIndexed { i,s ->
+                    Column(Modifier.weight(1f).background(if(tab==i) raised else panel,RoundedCornerShape(14.dp)).clickable { tab=i }.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                        Text(listOf("◈","▤","⚙")[i],color=if(tab==i) lime else muted,fontSize=21.sp)
+                        Text(s,color=if(tab==i) lime else muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        when(dialog) {
+            "key" -> {
+                var draft by remember { mutableStateOf(key) }
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("TfL subscription key",color=ink)},
+                    text={OutlinedTextField(draft,{draft=it},label={Text("Optional key")},singleLine=true,
+                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},
+                    confirmButton={TextButton(onClick={key=draft.trim();dialog=""}) {Text("Save",color=lime)}},
+                    dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+            }
+            "settings" -> { LaunchedEffect(Unit) { tab=2;dialog="" } }
+            "finish" -> OriginDialog(onDismiss={dialog=""},onChoose={finish=it;dialog=""})
+            "csv" -> CsvDialog(key,points.size,onDismiss={dialog=""},onImport={ imported,replace ->
+                points=if(replace) imported else (points+imported).take(16)
+                dialog=""
+            })
+            "origin" -> OriginDialog(onDismiss={dialog=""},onChoose={origin=it;tracking=it.name=="Current location";dialog=""})
+            "edit" -> CheckpointDialog(editing,onDismiss={dialog=""},onSave={p ->
+                points=if(points.any { it.id==p.id }) points.map { if(it.id==p.id) p else it } else (points+p).take(16)
+                dialog=""
+            },onDelete={id->points=points.filter { it.id!=id };dialog=""})
+            "route" -> selected?.let { r ->
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text(r.checkpoint.name,color=ink)},
+                    text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Label("${r.estimate.minutes} MIN · ${r.checkpoint.points+r.checkpoint.bonus} PTS",lime)
+                        r.estimate.legs.forEachIndexed { i,l ->
+                            Text("${i+1}. ${l.mode} · ${l.minutes} min",color=ink,fontWeight=FontWeight.Bold)
+                            Text(l.instruction,color=muted)
+                            if(l.departure.length>=16 && l.arrival.length>=16)
+                                Text("${l.departure.substring(11,16)} → ${l.arrival.substring(11,16)}",color=lime,fontSize=12.sp)
+                            if(l.disrupted) Text("Disruption reported",color=amber,fontSize=12.sp)
+                        }
+                        TextButton(onClick={dialog="help"}) {Text("Travel options & shortcuts",color=lime)}
+                        if(tightChanges(r.estimate.legs).isNotEmpty()) Text("Tight change · Check live departures in travel options.",color=amber,fontSize=12.sp)
+                        Text("Check in using the official race app at the task location.",color=muted,fontSize=12.sp)
+                    }},
+                    confirmButton={ TextButton(onClick={tracking=false;origin=Origin(r.checkpoint.station,checkpointStation(r.checkpoint));dialog=""}) { Text("I am here",color=lime) } },
+                    dismissButton={TextButton(onClick={dialog=""}) { Text("Close",color=muted) }})
+            }
+            "help" -> selected?.let { r ->
+                TravelHelp(r.estimate,selectedFrom,r.checkpoint.station,key,
+                    onPrefer={ estimate -> planner.prefer(selectedFrom,r.checkpoint.station,estimate);refresh++ },
+                    onClose={dialog="route"})
+            }
+            "reset" -> AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("Replace checkpoints?",color=ink)},
+                text={Text("Your current checkpoint list and completion status will be replaced.",color=muted)},
+                confirmButton={TextButton(onClick={points=demo;dialog=""}) {Text("Replace",color=lime)}},
+                dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+        }
+    }
+}
+
+@Composable private fun Metric(value:String,caption:String) {
+    Column {
+        Text(value,color=ink,fontSize=20.sp,fontWeight=FontWeight.Bold)
+        Text(caption,color=muted,fontSize=12.sp)
+    }
+}
+private fun checkpointStation(p:Checkpoint)=p.stationLabel.ifBlank { stationName(p.station) }
+private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
+
+@Composable private fun OriginDialog(onDismiss:()->Unit,onChoose:(Origin)->Unit) {
+    var error by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text("Choose origin",color=ink)},
+        text={Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Your location is sent to TfL to plan journeys.",color=muted,fontSize=12.sp)
+            LocationAction({onChoose(it)},{error=it})
+            if(error.isNotBlank()) Text(error,color=amber)
+            StationPicker(onChoose)
+        }},confirmButton={TextButton(onClick=onDismiss) {Text("Close",color=lime)}})
+}
+@Composable private fun StationPicker(onChoose:(Origin)->Unit) {
+    var query by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf(emptyList<Origin>()) }
+    var error by remember { mutableStateOf("") }
+    val api=remember { Transit() }
+    val scope=rememberCoroutineScope()
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(query,{query=it},label={Text("Search London stations")},singleLine=true)
+        TextButton(enabled=query.length>=2,onClick={
+            scope.launch {
+                try { found=api.search(query);error=if(found.isEmpty()) "No stations found." else "" }
+                catch (_:Exception) {error="Search unavailable. Use a listed station."}
+            }
+        }) { Text("Search TfL",color=lime) }
+        if(error.isNotBlank()) Text(error,color=amber,fontSize=12.sp)
+        (if(query.isBlank()) stations else (stations.filter { it.name.contains(query,true) }+found).distinctBy { it.id }).forEach { s ->
+            Text(s.name,Modifier.fillMaxWidth().clickable { onChoose(s) }.padding(vertical=8.dp),color=ink)
+        }
+    }
+}
+
+@Composable private fun CheckpointDialog(existing:Checkpoint?,onDismiss:()->Unit,onSave:(Checkpoint)->Unit,onDelete:(String)->Unit) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var pts by remember { mutableStateOf(existing?.points?.toString() ?: "30") }
+    var bonus by remember { mutableStateOf(existing?.bonus?.toString() ?: "0") }
+    var station by remember { mutableStateOf(existing?.station ?: "") }
+    var stationLabel by remember { mutableStateOf(existing?.stationLabel ?: "") }
+    var picking by remember { mutableStateOf(false) }
+    var service by remember { mutableStateOf(existing?.service?.toString() ?: "4") }
+    AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text(if(existing==null) "Add checkpoint" else "Edit checkpoint",color=ink)},
+        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(name,{name=it},label={Text("Task name")},singleLine=true)
+            OutlinedTextField(pts,{pts=it.filter(Char::isDigit).take(4)},label={Text("Base points")},singleLine=true)
+            OutlinedTextField(bonus,{bonus=it.filter(Char::isDigit).take(4)},label={Text("Available bonus")},singleLine=true)
+            OutlinedTextField(service,{service=it.filter(Char::isDigit).take(2)},label={Text("Task minutes")},singleLine=true)
+            Action(if(station.isBlank()) "Choose station" else stationLabel.ifBlank { stationName(station) },{picking=!picking})
+            if(picking) StationPicker {station=it.id;stationLabel=it.name;picking=false}
+        }},
+        confirmButton={TextButton(enabled=name.isNotBlank() && station.isNotBlank() && pts.toIntOrNull()!=null,onClick={
+            onSave(Checkpoint(existing?.id ?: epochMillis().toString(),name.trim(),station,pts.toInt(),bonus.toIntOrNull() ?: 0,existing?.done ?: false,stationLabel,service.toIntOrNull() ?: 4))
+        }) {Text("Save",color=lime)}},
+        dismissButton={Row {
+            if(existing!=null) TextButton(onClick={onDelete(existing.id)}) {Text("Delete",color=amber)}
+            TextButton(onClick=onDismiss) {Text("Cancel",color=muted)}
+        }})
+}
+
+private fun locationMoved(old:Origin,next:Origin):Boolean {
+    if(old.name!="Current location") return true
+    val a=old.id.split(",").map { it.toDoubleOrNull() }
+    val b=next.id.split(",").map { it.toDoubleOrNull() }
+    if(a.size!=2 || b.size!=2 || a.any { it==null } || b.any { it==null }) return true
+    val dy=a[0]!!-b[0]!!
+    val dx=(a[1]!!-b[1]!!)*kotlin.math.cos(a[0]!!*kotlin.math.PI/180)
+    return dy*dy+dx*dx>0.000004
+}

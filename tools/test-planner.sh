@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+./gradlew assembleDebug
+STDLIB=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.2.21" -name '*.jar' | head -1)
+CLASSES=build/tmp/kotlin-classes/debug
+OUT=$(mktemp -d)
+trap 'rm -rf "$OUT"' EXIT
+javac -cp "$CLASSES:$STDLIB" -d "$OUT" tools/PlannerStress.java tools/DisruptionStress.java
+java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" PlannerStress
+java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" DisruptionStress
