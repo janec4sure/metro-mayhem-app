@@ -177,21 +177,22 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                 for(event in trace) {
                     val chosen=(event.from to event.to) in selectedEdges
                     // The proposed route already renders this connection, including its geometry.
-                    if(chosen && showPlan) continue
+                    val inFlight=event.status=="Requesting"
+                    if(chosen && showPlan && !inFlight) continue
                     val hasChoice=selectedEdges.any { it.first==event.from }
-                    if(!showDiscarded && hasChoice && !chosen) continue
+                    if(!showDiscarded && hasChoice && !chosen && !inFlight) continue
                     val a=StationDistances.position(event.from)
                     val b=StationDistances.position(event.to)
                     if(a==null || b==null || a==b) continue
                     val colour=when {
+                        inFlight -> Color(0xffe58800)
                         chosen -> Color(0xff006b43)
-                        event.status=="Requesting" -> Color(0xffe58800)
                         event.status=="Failed" || event.status=="Timed out" -> Color(0xffc33434)
                         else -> Color(0xff7944b5)
                     }
                     drawLine(colour.copy(alpha=if(chosen) 1f else .65f),
                         screen(a.first,a.second),screen(b.first,b.second),
-                        strokeWidth=(if(chosen) 4 else 2).dp.toPx(),pathEffect=if(chosen) null else dash)
+                        strokeWidth=(if(chosen && !inFlight) 4 else 2).dp.toPx(),pathEffect=if(chosen && !inFlight) null else dash)
                     if(!chosen) drawCircle(colour,3.dp.toPx(),screen(b.first,b.second))
                 }
             }
