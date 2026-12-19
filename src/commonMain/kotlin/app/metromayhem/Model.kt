@@ -47,10 +47,10 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.intOrNull ?: 0
 private fun JsonElement?.obj() = this as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonElement?.arr() = this as? JsonArray ?: JsonArray(emptyList())
 
-fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null) {
+fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null, walkingSpeed:Int=48) {
     writeStore(buildJsonObject {
         put("origin", buildJsonObject { put("id",origin.id); put("name",origin.name) })
-        put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
+        put("walkingSpeed",walkingSpeed); put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
         if(commitment!=null) put("commitment",buildJsonObject {
             put("checkpointId",commitment.checkpointId);put("arrivalAt",commitment.arrivalAt);put("readyAt",commitment.readyAt)
         })
@@ -60,7 +60,7 @@ fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: O
         } }))
     }.toString())
 }
-data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="", val commitment:Commitment?=null)
+data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="", val commitment:Commitment?=null, val walkingSpeed:Int=48)
 fun loadRace(): Saved? = try {
     val root = json.parseToJsonElement(readStore() ?: error("empty")).obj()
     val o = root["origin"].obj()
@@ -71,7 +71,7 @@ fun loadRace(): Saved? = try {
         val arrival=it["arrivalAt"].str().toLongOrNull()
         val ready=it["readyAt"].str().toLongOrNull()
         if(id.isNotBlank() && arrival!=null && ready!=null && ready>=arrival) Commitment(id,arrival,ready) else null
-    })
+    },(root["walkingSpeed"]?.num() ?: 48).coerceIn(20,90))
 } catch (_: Exception) { null }
 
 class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryAfterMillis:Long=60000, val keyLabel:String=""):Exception("TfL HTTP $status")

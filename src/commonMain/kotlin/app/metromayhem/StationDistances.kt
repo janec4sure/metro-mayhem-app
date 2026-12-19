@@ -387,6 +387,16 @@ object StationDistances {
         return lat to lon
     }
 
+    fun distanceBetween(a:Pair<Double,Double>,b:Pair<Double,Double>):Double {
+        val lat1=a.first*PI/180
+        val lat2=b.first*PI/180
+        val dLat=lat2-lat1
+        val dLon=(b.second-a.second)*PI/180
+        val h=kotlin.math.sin(dLat/2).let { it*it } +
+            kotlin.math.cos(lat1)*kotlin.math.cos(lat2)*kotlin.math.sin(dLon/2).let { it*it }
+        return 6371.0*2*kotlin.math.asin(kotlin.math.sqrt(h.coerceIn(0.0,1.0)))
+    }
+
     fun kilometres(location:Pair<Double,Double>, station:String):Double? {
         val target=coordinates(station) ?: stations[station] ?: return null
         val lat1=location.first*PI/180

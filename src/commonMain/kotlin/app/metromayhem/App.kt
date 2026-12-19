@@ -69,6 +69,7 @@ private val shape=RoundedCornerShape(20.dp)
     var tracking by remember { mutableStateOf(false) }
     var finish by remember { mutableStateOf(saved?.finish) }
     var buffer by remember { mutableStateOf(saved?.buffer ?: 2) }
+    var walkingSpeed by remember { mutableIntStateOf(saved?.walkingSpeed ?: 48) }
     var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
     var key by remember { mutableStateOf(saved?.key ?: "") }
     var auth by remember { mutableStateOf(saved?.auth ?: TflAuth.SUBSCRIPTION) }
@@ -77,7 +78,7 @@ private val shape=RoundedCornerShape(20.dp)
         val backup=simBackup ?: return
         points=backup.points;origin=backup.origin;deadline=backup.deadline
         finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key;auth=backup.auth;backupKey=backup.backupKey
-        commitment=backup.commitment
+        commitment=backup.commitment;walkingSpeed=backup.walkingSpeed
         simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
     }
     var live by remember { mutableStateOf<LivePlan?>(null) }
@@ -91,18 +92,18 @@ private val shape=RoundedCornerShape(20.dp)
         if(locationMoved(origin,next)) origin=next
     },{tracking=false;message=it})
     LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup,commitment) {
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup,commitment,walkingSpeed) {
         val backup=simBackup
-        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment)
-        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey,backup.commitment)
+        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed)
+        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey,backup.commitment,backup.walkingSpeed)
     }
     val committedPoint=commitment?.let { c -> points.find { it.id==c.checkpointId && !it.done } }
     val activeCommitment=commitment?.takeIf { committedPoint!=null && simTime==null }
     val planningOrigin=if(activeCommitment!=null && committedPoint!=null)
         Origin(StationNames.resolve(committedPoint.station,committedPoint.stationLabel),checkpointStation(committedPoint)) else origin
     val commitmentReady=activeCommitment==null || now>=activeCommitment.readyAt
-    LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
-        val context=listOf(points,planningOrigin,activeCommitment,deadline,finish,buffer,reserve,forced,planner,simTime,simRemaining)
+    LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,walkingSpeed,forced,refresh,planner,simTime,simRemaining) {
+        val context=listOf(points,planningOrigin,activeCommitment,deadline,finish,buffer,reserve,walkingSpeed,forced,planner,simTime,simRemaining)
         val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
         retainedPlan=false
         searchError=false
@@ -122,7 +123,7 @@ private val shape=RoundedCornerShape(20.dp)
         var latest:LivePlan?=null
         try {
             planner.build(planningOrigin,points.filter { it.id!=activeCommitment?.checkpointId },deadline,buffer,finish,reserve,forced,
-                simTime,if(simTime!=null) simRemaining else null,if(commitmentReady) null else activeCommitment?.readyAt) { snapshot ->
+                simTime,if(simTime!=null) simRemaining else null,if(commitmentReady) null else activeCommitment?.readyAt,walkingSpeed) { snapshot ->
                 latest=snapshot
                 // Keep a usable route visible while a compatible refresh is in progress.
                 if(previous==null) display(snapshot)
@@ -548,6 +549,12 @@ private val shape=RoundedCornerShape(20.dp)
                             Text(finish?.name ?: "No required finish set",color=muted)
                             Action("Choose finish",{dialog="finish"})
                             if(finish!=null) TextButton(onClick={finish=null}) {Text("Clear finish",color=lime)}
+                            Text("Walking speed · ${walkingSpeed/10}.${walkingSpeed%10} km/h",color=ink)
+                            Row {
+                                Action("−",{walkingSpeed=(walkingSpeed-2).coerceAtLeast(20)})
+                                Action("+",{walkingSpeed=(walkingSpeed+2).coerceAtMost(90)})
+                            }
+                            Text("Used to estimate nearby walking connections during search.",color=muted,fontSize=12.sp)
                             Text("Journey buffer · $buffer min",color=ink)
                             Row { Action("−",{buffer=(buffer-1).coerceAtLeast(0)}); Action("+",{buffer=(buffer+1).coerceAtMost(30)}) }
                             Text("Finish reserve · $reserve min",color=ink)
@@ -591,7 +598,7 @@ private val shape=RoundedCornerShape(20.dp)
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
-                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment)
+                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed)
                     commitment=null;tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
                 })
             "commit" -> committing?.let { r ->

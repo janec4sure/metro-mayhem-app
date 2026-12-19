@@ -137,7 +137,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     }
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,
                       finish:Origin?, reserve:Int, forcedId:String?, simulationTime:String?=null,
-                      simulationBudget:Int?=null, startAt:Long?=null, publish:(LivePlan)->Unit) = coroutineScope {
+                      simulationBudget:Int?=null, startAt:Long?=null, walkingSpeed:Int=48, publish:(LivePlan)->Unit) = coroutineScope {
         val points=all.filter { !it.done }.take(16).map {
             it.copy(station=StationNames.resolve(it.station,it.stationLabel))
         }
@@ -222,7 +222,19 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val service=points.map { it.service }.toIntArray()
         val forced=points.indexOfFirst { it.id==forcedId }
         val localCosts=withContext(Dispatchers.Default) {
-            LondonRailGraph.estimates(points.map { it.station })
+            val stations=points.map { it.station }
+            val rail=LondonRailGraph.estimates(stations)
+            val positions=points.map { StationDistances.position(it.station,it.stationLabel) }
+            Array(n) { i -> IntArray(n) { j ->
+                val a=positions[i]; val b=positions[j]
+                // Straight-line distance with a modest street detour factor guides discovery only.
+                val walk=if(a!=null && b!=null) {
+                    val km=StationDistances.distanceBetween(a,b)
+                    if(km<=3.0) kotlin.math.ceil(km*1.25/(walkingSpeed.coerceIn(20,90)/10.0)*60).toInt()
+                    else UNREACHABLE
+                } else UNREACHABLE
+                minOf(rail[i][j],walk)
+            } }
         }
         val edgeBudget=minOf(n*(n-1),48)
         while(attempted.size<edgeBudget) {
