@@ -72,6 +72,7 @@ fun readCsv(input:String):List<CsvPoint> {
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var replace by remember { mutableStateOf(true) }
+    var confirmReplace by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     val api=remember(key) { Transit(key) }
     AlertDialog(onDismissRequest=onDismiss,containerColor=androidx.compose.ui.graphics.Color(0xff192633),
@@ -125,6 +126,11 @@ fun readCsv(input:String):List<CsvPoint> {
                 }
             }) { Text("Validate and preview") }
         }},
-        confirmButton={TextButton(enabled=preview.isNotEmpty() && !busy && (replace || preview.size+existingCount<=16),onClick={onImport(preview,replace)}) {Text("Import ${preview.size}")}},
+        confirmButton={TextButton(enabled=preview.isNotEmpty() && !busy && (replace || preview.size+existingCount<=16),onClick={if(replace && existingCount>0) confirmReplace=true else onImport(preview,replace)}) {Text("Import ${preview.size}")}},
         dismissButton={TextButton(onClick=onDismiss) {Text("Cancel")}})
+    if(confirmReplace) AlertDialog(onDismissRequest={confirmReplace=false},
+        title={Text("Replace checkpoints?")},
+        text={Text("This will remove $existingCount existing checkpoints and their recorded completions.")},
+        confirmButton={TextButton(onClick={confirmReplace=false;onImport(preview,true)}) {Text("Replace")}},
+        dismissButton={TextButton(onClick={confirmReplace=false}) {Text("Cancel")}})
 }

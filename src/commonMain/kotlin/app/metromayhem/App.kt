@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -25,7 +26,7 @@ private val shape=RoundedCornerShape(20.dp)
 @Composable expect fun LocationAction(onLocation: (Origin)->Unit,onError:(String)->Unit)
 
 @Composable private fun Label(s:String, color:Color=muted) {
-    Text(s,color=color,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.5.sp)
+    Text(s,color=color,fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
 }
 @Composable private fun Action(s:String, onClick:()->Unit, primary:Boolean=false) {
     Button(onClick=onClick, colors=ButtonDefaults.buttonColors(containerColor=if(primary) lime else raised,contentColor=if(primary) bg else ink),
@@ -126,8 +127,16 @@ private val shape=RoundedCornerShape(20.dp)
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 when(tab) {
                     0 -> {
-                        SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
-                            onEdit={dialog="simulation"},onAdvance={advanceSimulation(it)})
+                        if(simTime!=null) {
+                            Text("SIMULATION · Changes are temporary",color=violet,fontWeight=FontWeight.Bold)
+                            SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
+                                onEdit={dialog="simulation"},onAdvance={advanceSimulation(it)})
+                        }
+                        if(points == demo) CardBox {
+                            Text("Example checkpoints",color=gold,fontWeight=FontWeight.Bold)
+                            Text("Import your event list before racing.",color=muted)
+                            Action("Import checkpoints",{tab=1;dialog="csv"},true)
+                        }
                         Row(Modifier.fillMaxWidth().background(raised,shape).padding(14.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             StatTile("clock",if(seconds<60) "${seconds}s" else "${seconds/3600}h ${(seconds%3600)/60}m",
@@ -176,7 +185,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     Button(onClick={completing=current.checkpoint;dialog="complete"},
                                         colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
                                         shape=RoundedCornerShape(14.dp)) {
-                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text(if(simTime==null) "Done" else "Simulate")
+                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text(if(simTime==null) "Record" else "Simulate")
                                     }
                                 }
                             }
@@ -189,17 +198,10 @@ private val shape=RoundedCornerShape(20.dp)
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
                         }
-                        if(points == demo) {
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Glyph("warning",gold,17.dp)
-                                Text("Example race",color=gold,fontSize=13.sp,fontWeight=FontWeight.Bold)
-                                TextButton(onClick={tab=1}) {Text("Import checkpoints",color=mint,fontSize=13.sp)}
-                            }
-                        }
                         if(live!=null && (busy || live!!.checked<live!!.total)) {
                             val l=live!!
                             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                Text("Partial plan · ${l.checked}/${l.total} routes checked",color=gold,fontSize=12.sp)
+                                Text("Provisional plan · ${l.checked}/${l.total} routes checked",color=gold,fontSize=14.sp)
                                 LinearProgressIndicator(progress={if(l.total==0) 1f else l.checked.toFloat()/l.total},
                                     modifier=Modifier.fillMaxWidth(),color=gold)
                             }
@@ -237,10 +239,6 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                                 if(l.forecastChecked>0) Text("${l.forecastChecked} onward legs checked at planned times",color=muted,fontSize=12.sp)
                                 Text("${(mins-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=mint,fontSize=13.sp,fontWeight=FontWeight.Bold)
-                                if(busy) {
-                                    LinearProgressIndicator(progress={ if(l.total==0) 1f else l.checked.toFloat()/l.total },color=lime,modifier=Modifier.fillMaxWidth())
-                                    Text("Checking routes · ${l.checked}/${l.total}",color=muted,fontSize=12.sp)
-                                }
                                 if(finish!=null && l.plan.finishMinutes!=null) Row(verticalAlignment=Alignment.CenterVertically,
                                     horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                     Glyph("flag",mint,16.dp)
@@ -352,10 +350,10 @@ private val shape=RoundedCornerShape(20.dp)
                                 IconButton(onClick={
                                     if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
                                     else {completing=p;dialog="complete"}
-                                },modifier=Modifier.size(40.dp)) {
+                                },modifier=Modifier.size(48.dp)) {
                                     Glyph(if(p.done) "route" else "check",mint,20.dp,if(p.done) "Undo completion" else "Mark done")
                                 }
-                                IconButton(onClick={editing=p;dialog="edit"},modifier=Modifier.size(40.dp)) {
+                                IconButton(onClick={editing=p;dialog="edit"},modifier=Modifier.size(48.dp)) {
                                     Glyph("edit",muted,19.dp,"Edit checkpoint")
                                 }
                             }
@@ -411,7 +409,7 @@ private val shape=RoundedCornerShape(20.dp)
             }
             Row(Modifier.fillMaxWidth().background(panel).padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
                 listOf("Race","Checkpoints","Settings").forEachIndexed { i,s ->
-                    Column(Modifier.weight(1f).background(if(tab==i) raised else panel,RoundedCornerShape(14.dp)).clickable { tab=i }.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).background(if(tab==i) raised else panel,RoundedCornerShape(14.dp)).selectableTab(tab==i) { tab=i }.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                         Glyph(listOf("target","list","settings")[i],if(tab==i) mint else muted,23.dp)
                         Text(s,color=if(tab==i) mint else muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
                     }
@@ -425,7 +423,7 @@ private val shape=RoundedCornerShape(20.dp)
                     tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
                 })
             "complete" -> completing?.let { p ->
-                var earned by remember(p.id) { mutableStateOf(p.bonus.toString()) }
+                var earned by remember(p.id) { mutableStateOf("0") }
                 val index=live?.points?.indexOfFirst { it.id==p.id } ?: -1
                 val simTravel=live?.fromOrigin?.getOrNull(index)?.minutes
                 val simCost=(simTravel ?: 0)+p.service+(if(simTravel!=null && simTravel>0) buffer else 0)
@@ -582,6 +580,13 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
     var station by remember { mutableStateOf(existing?.station ?: "") }
     var stationLabel by remember { mutableStateOf(existing?.stationLabel ?: "") }
     var picking by remember { mutableStateOf(false) }
+    var confirmingDelete by remember { mutableStateOf(false) }
+    if(confirmingDelete && existing!=null) {
+        AlertDialog(onDismissRequest={confirmingDelete=false},title={Text("Delete checkpoint?")},
+            text={Text("Remove ${existing.name} and its recorded completion?")},
+            confirmButton={TextButton(onClick={onDelete(existing.id);confirmingDelete=false}) {Text("Delete",color=coral)}},
+            dismissButton={TextButton(onClick={confirmingDelete=false}) {Text("Cancel")}})
+    }
     var service by remember { mutableStateOf(existing?.service?.toString() ?: "4") }
     AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text(if(existing==null) "Add checkpoint" else "Edit checkpoint",color=ink)},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -596,7 +601,7 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
             onSave(Checkpoint(existing?.id ?: epochMillis().toString(),name.trim(),station,pts.toInt(),bonus.toIntOrNull() ?: 0,existing?.done ?: false,stationLabel,service.toIntOrNull() ?: 4))
         }) {Text("Save",color=lime)}},
         dismissButton={Row {
-            if(existing!=null) TextButton(onClick={onDelete(existing.id)}) {Text("Delete",color=amber)}
+            if(existing!=null) TextButton(onClick={confirmingDelete=true}) {Text("Delete",color=amber)}
             TextButton(onClick=onDismiss) {Text("Cancel",color=muted)}
         }})
 }
@@ -610,3 +615,6 @@ private fun locationMoved(old:Origin,next:Origin):Boolean {
     val dx=(a[1]!!-b[1]!!)*kotlin.math.cos(a[0]!!*kotlin.math.PI/180)
     return dy*dy+dx*dx>0.000004
 }
+
+private fun Modifier.selectableTab(selected:Boolean,onClick:()->Unit):Modifier =
+    this.semantics { this.selected=selected; role=Role.Tab }.clickable(role=Role.Tab,onClick=onClick)
