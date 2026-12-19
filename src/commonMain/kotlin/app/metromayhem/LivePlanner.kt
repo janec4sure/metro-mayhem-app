@@ -99,7 +99,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     }
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,
                       finish:Origin?, reserve:Int, forcedId:String?, simulationTime:String?=null,
-                      simulationBudget:Int?=null, publish:(LivePlan)->Unit) = coroutineScope {
+                      simulationBudget:Int?=null, startAt:Long?=null, publish:(LivePlan)->Unit) = coroutineScope {
         val points=all.filter { !it.done }.take(16).map {
             it.copy(station=StationNames.resolve(it.station,it.stationLabel))
         }
@@ -115,10 +115,11 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         var forecastChecked=0
         val issues=mutableMapOf<RouteIssue,Int>()
         val record:(RouteIssue)->Unit={ issue -> issues[issue]=(issues[issue] ?: 0)+1 }
-        val departure=simulationTime.orEmpty()
+        val departure=simulationTime ?: startAt?.let { londonNow(maxOf(it,epochMillis())) } ?: ""
+        fun availableMinutes():Int=simulationBudget ?: ((deadline-maxOf(epochMillis(),startAt ?: 0L))/60000).toInt().coerceAtLeast(0)
         var total=n + minOf(n*(n-1),48) + if(finish==null) 0 else n+1
         suspend fun update():Plan {
-            val budget=simulationBudget ?: ((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
+            val budget=availableMinutes()
             val matrix=Array(n+1) { travel[it].copyOf() }
             val ends=end?.copyOf()
             val p=withContext(Dispatchers.Default) {
@@ -164,7 +165,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         }
         val edgeBudget=minOf(n*(n-1),48)
         while(attempted.size<edgeBudget) {
-            val budget=simulationBudget ?: ((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
+            val budget=availableMinutes()
             val batch=suggestEdges(travel,rewards,service,budget,buffer,end,reserve,forced,
                 attempted,minOf(12,edgeBudget-attempted.size),localCosts)
             if(batch.isEmpty()) break

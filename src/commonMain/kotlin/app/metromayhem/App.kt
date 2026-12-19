@@ -55,6 +55,8 @@ private val shape=RoundedCornerShape(20.dp)
     var dialog by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Checkpoint?>(null) }
     var completing by remember { mutableStateOf<Checkpoint?>(null) }
+    var committing by remember { mutableStateOf<Recommendation?>(null) }
+    var commitment by remember { mutableStateOf(saved?.commitment) }
     var selected by remember { mutableStateOf<Recommendation?>(null) }
     var selectedFrom by remember { mutableStateOf(origin.id) }
     var results by remember { mutableStateOf(emptyList<Recommendation>()) }
@@ -75,6 +77,7 @@ private val shape=RoundedCornerShape(20.dp)
         val backup=simBackup ?: return
         points=backup.points;origin=backup.origin;deadline=backup.deadline
         finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key;auth=backup.auth;backupKey=backup.backupKey
+        commitment=backup.commitment
         simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
     }
     var live by remember { mutableStateOf<LivePlan?>(null) }
@@ -88,13 +91,18 @@ private val shape=RoundedCornerShape(20.dp)
         if(locationMoved(origin,next)) origin=next
     },{tracking=false;message=it})
     LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup) {
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup,commitment) {
         val backup=simBackup
-        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey)
-        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey)
+        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment)
+        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey,backup.commitment)
     }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
-        val context=listOf(points,origin,deadline,finish,buffer,reserve,forced,planner,simTime,simRemaining)
+    val committedPoint=commitment?.let { c -> points.find { it.id==c.checkpointId && !it.done } }
+    val activeCommitment=commitment?.takeIf { committedPoint!=null && simTime==null }
+    val planningOrigin=if(activeCommitment!=null && committedPoint!=null)
+        Origin(StationNames.resolve(committedPoint.station,committedPoint.stationLabel),checkpointStation(committedPoint)) else origin
+    val commitmentReady=activeCommitment==null || now>=activeCommitment.readyAt
+    LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
+        val context=listOf(points,planningOrigin,activeCommitment,deadline,finish,buffer,reserve,forced,planner,simTime,simRemaining)
         val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
         retainedPlan=false
         searchError=false
@@ -113,7 +121,8 @@ private val shape=RoundedCornerShape(20.dp)
         }
         var latest:LivePlan?=null
         try {
-            planner.build(origin,points,deadline,buffer,finish,reserve,forced,simTime,if(simTime!=null) simRemaining else null) { snapshot ->
+            planner.build(planningOrigin,points.filter { it.id!=activeCommitment?.checkpointId },deadline,buffer,finish,reserve,forced,
+                simTime,if(simTime!=null) simRemaining else null,if(commitmentReady) null else activeCommitment?.readyAt) { snapshot ->
                 latest=snapshot
                 // Keep a usable route visible while a compatible refresh is in progress.
                 if(previous==null) display(snapshot)
@@ -150,8 +159,8 @@ private val shape=RoundedCornerShape(20.dp)
     val score=points.filter { it.done }.sumOf { it.points+it.bonus }
     val feasible=results
     val current=feasible.firstOrNull()
-    val arrivalMinutes=remember(feasible,buffer) {
-        var elapsed=0
+    val arrivalMinutes=remember(feasible,buffer,activeCommitment,commitmentReady) {
+        var elapsed=if(activeCommitment==null) 0 else ((activeCommitment.readyAt-epochMillis()+59999)/60000).toInt().coerceAtLeast(0)
         feasible.map { stop ->
             val travel=stop.estimate.minutes
             val arrival=elapsed+travel+(if(travel>0) buffer else 0)
@@ -201,6 +210,24 @@ private val shape=RoundedCornerShape(20.dp)
                                 Text("Finish · ${londonDateTime(deadline).replace('T',' ')}",color=mint,fontSize=14.sp)
                             }
                         }
+                        if(activeCommitment!=null && committedPoint!=null) CardBox {
+                            Label("COMMITTED CHECKPOINT",gold)
+                            Text(committedPoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=20.sp)
+                            Text("Expected arrival · ${londonNow(activeCommitment.arrivalAt).substring(11,16)}",color=muted)
+                            Text("Onward planning from ${londonNow(activeCommitment.readyAt).substring(11,16)}",color=sky,fontWeight=FontWeight.Bold)
+                            if(commitmentReady) Text("Estimated task time has passed. Confirm completion when checked in.",color=muted,fontSize=12.sp)
+                            TextButton(onClick={
+                                val remaining=((activeCommitment.arrivalAt-epochMillis()+59999)/60000).toInt().coerceAtLeast(0)
+                                committing=Recommendation(committedPoint,Estimate(remaining,emptyList()),0.0)
+                                dialog="commit"
+                            }) { Text("Adjust arrival time",color=lime) }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick={completing=committedPoint;dialog="complete"}) { Text("Record completion",color=lime) }
+                                TextButton(onClick={
+                                    commitment=null;forced=null;refresh++;dialog="origin"
+                                }) { Text("Reset to here and now",color=gold) }
+                            }
+                        }
                         if(current!=null) {
                             Column(Modifier.fillMaxWidth().background(Color(0xff19352f),shape)
                                 .border(1.dp,mint.copy(alpha=.65f),shape).padding(16.dp),
@@ -210,7 +237,7 @@ private val shape=RoundedCornerShape(20.dp)
                                         Glyph("target",bg,19.dp)
                                     }
                                     Spacer(Modifier.width(9.dp))
-                                    Label("NEXT CHECKPOINT",mint)
+                                    Label(if(activeCommitment!=null) "NEXT AFTER COMMITTED STOP" else "NEXT CHECKPOINT",mint)
                                 }
                                 Text(current.checkpoint.name,fontSize=27.sp,lineHeight=31.sp,fontWeight=FontWeight.ExtraBold,color=ink)
                                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -234,12 +261,15 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                                 ExternalMapsButton(current.checkpoint)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick={selected=current;selectedFrom=origin.id;dialog="route"},
+                                    Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
                                         colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
                                         shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f)) {
                                         Glyph("route",bg,19.dp);Spacer(Modifier.width(7.dp));Text("View route",fontWeight=FontWeight.Bold)
                                     }
-                                    Button(onClick={completing=current.checkpoint;dialog="complete"},
+                                    if(activeCommitment==null && simTime==null) Button(onClick={committing=current;dialog="commit"},
+                                        colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
+                                        shape=RoundedCornerShape(14.dp)) { Text("On my way") }
+                                    if(activeCommitment==null) Button(onClick={completing=current.checkpoint;dialog="complete"},
                                         colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
                                         shape=RoundedCornerShape(14.dp)) {
                                         Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text(if(simTime==null) "Record" else "Simulate")
@@ -412,7 +442,7 @@ private val shape=RoundedCornerShape(20.dp)
                                         Text(p.name,color=ink,fontWeight=FontWeight.Bold)
                                         Text("${route.minutes} min travel + ${p.service} min task · ${p.points+p.bonus} potential pts",color=muted,fontSize=13.sp)
                                         Row {
-                                            TextButton(onClick={selected=Recommendation(p,route,0.0);selectedFrom=origin.id;dialog="route"}) {Text("Route",color=lime)}
+                                            TextButton(onClick={selected=Recommendation(p,route,0.0);selectedFrom=planningOrigin.id;dialog="route"}) {Text("Route",color=lime)}
                                             TextButton(onClick={forced=p.id}) {Text("Prioritise next",color=lime)}
                                         }
                                     }
@@ -545,9 +575,27 @@ private val shape=RoundedCornerShape(20.dp)
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
-                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey)
-                    tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
+                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment)
+                    commitment=null;tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
                 })
+            "commit" -> committing?.let { r ->
+                var minutes by remember(r) { mutableStateOf(r.estimate.minutes.toString()) }
+                val travel=minutes.toIntOrNull()
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("On my way",color=ink)},
+                    text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold)
+                        Text("Reserve this stop and plan onward after arrival and the task.",color=muted)
+                        OutlinedTextField(minutes,{minutes=it.filter(Char::isDigit).take(3)},
+                            label={Text("Minutes until arrival")},singleLine=true)
+                        Text("${r.checkpoint.service} min task time included.",color=muted,fontSize=12.sp)
+                    }},
+                    confirmButton={TextButton(enabled=travel!=null && travel in 0..999,onClick={
+                        val arrival=epochMillis()+(travel ?: 0)*60_000L
+                        commitment=Commitment(r.checkpoint.id,arrival,arrival+r.checkpoint.service*60_000L)
+                        forced=null;dialog=""
+                    }) { Text("Plan onward",color=lime) }},
+                    dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+            }
             "complete" -> completing?.let { p ->
                 var earned by remember(p.id) { mutableStateOf("0") }
                 val index=live?.points?.indexOfFirst { it.id==p.id } ?: -1
@@ -572,6 +620,7 @@ private val shape=RoundedCornerShape(20.dp)
                     confirmButton={TextButton(enabled=earned.toIntOrNull() in 0..9999 && (simTime==null || canSimulate),onClick={
                         if(simTime!=null) advanceSimulation(simCost)
                         points=points.map { if(it.id==p.id) it.copy(done=true,bonus=earned.toInt()) else it }
+                        if(commitment?.checkpointId==p.id) commitment=null
                         tracking=false;forced=null;origin=Origin(p.station,checkpointStation(p));dialog=""
                     }) {Text("Confirm done",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})

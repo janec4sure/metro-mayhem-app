@@ -18,6 +18,7 @@ data class Leg(val mode: String, val instruction: String, val minutes: Int,
 data class Arrival(val line:String,val destination:String,val platform:String,val seconds:Int)
 data class Estimate(val minutes: Int, val legs: List<Leg>)
 data class Origin(val id: String, val name: String)
+data class Commitment(val checkpointId:String,val arrivalAt:Long,val readyAt:Long)
 data class RaceState(val checkpoints: List<Checkpoint>, val origin: Origin, val remaining: Int)
 data class Recommendation(val checkpoint: Checkpoint, val estimate: Estimate, val score: Double)
 
@@ -46,23 +47,31 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.intOrNull ?: 0
 private fun JsonElement?.obj() = this as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonElement?.arr() = this as? JsonArray ?: JsonArray(emptyList())
 
-fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="") {
+fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null) {
     writeStore(buildJsonObject {
         put("origin", buildJsonObject { put("id",origin.id); put("name",origin.name) })
         put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
+        if(commitment!=null) put("commitment",buildJsonObject {
+            put("checkpointId",commitment.checkpointId);put("arrivalAt",commitment.arrivalAt);put("readyAt",commitment.readyAt)
+        })
         if(finish!=null) put("finish",buildJsonObject { put("id",finish.id); put("name",finish.name) })
         put("points", JsonArray(points.map { p -> buildJsonObject {
             put("id",p.id); put("name",p.name); put("station",p.station); put("points",p.points); put("bonus",p.bonus); put("done",p.done); put("stationLabel",p.stationLabel); put("service",p.service)
         } }))
     }.toString())
 }
-data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="")
+data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="", val commitment:Commitment?=null)
 fun loadRace(): Saved? = try {
     val root = json.parseToJsonElement(readStore() ?: error("empty")).obj()
     val o = root["origin"].obj()
     Saved(root["points"].arr().map { val p = it.obj()
         Checkpoint(p["id"].str(),p["name"].str(),p["station"].str(),p["points"].num(),p["bonus"].num(),p["done"].str()=="true",p["stationLabel"].str(),p["service"]?.num() ?: 4)
-    },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str(),TflAuth.values().firstOrNull { it.name==root["auth"].str() } ?: TflAuth.SUBSCRIPTION,root["backupKey"].str())
+    },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str(),TflAuth.values().firstOrNull { it.name==root["auth"].str() } ?: TflAuth.SUBSCRIPTION,root["backupKey"].str(),root["commitment"]?.obj()?.let {
+        val id=it["checkpointId"].str()
+        val arrival=it["arrivalAt"].str().toLongOrNull()
+        val ready=it["readyAt"].str().toLongOrNull()
+        if(id.isNotBlank() && arrival!=null && ready!=null && ready>=arrival) Commitment(id,arrival,ready) else null
+    })
 } catch (_: Exception) { null }
 
 class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryAfterMillis:Long=60000, val keyLabel:String=""):Exception("TfL HTTP $status")
