@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +51,8 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
 @Composable fun CheckpointMap(
     points:List<Checkpoint>,origin:Origin,modifier:Modifier,
     proposed:List<Recommendation> = emptyList(), planOrigin:Origin=origin,
-    arrivalMinutes:List<Int> = emptyList(), showPlan:Boolean=true
+    arrivalMinutes:List<Int> = emptyList(), showPlan:Boolean=true,
+    committedRoute:Estimate?=null, committedPoint:Checkpoint?=null
 ) {
     val markers=remember(points) { points.mapNotNull { p ->
         StationDistances.position(p.station,p.stationLabel)?.let { MapPoint(p,it.first,it.second) }
@@ -144,13 +146,44 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                     androidx.compose.ui.geometry.Size(256f,256f),style=Stroke(1f))
             }
             if(showPlan) {
+                val dash=PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(),6.dp.toPx()))
+                fun connect(a:Pair<Double,Double>?,b:Pair<Double,Double>?,colour:Color,dashed:Boolean) {
+                    if(a==null || b==null || a==b) return
+                    drawLine(colour,screen(a.first,a.second),screen(b.first,b.second),
+                        strokeWidth=3.dp.toPx(),pathEffect=if(dashed) dash else null)
+                }
+                fun journey(start:Pair<Double,Double>?,end:Pair<Double,Double>?,estimate:Estimate?) {
+                    var cursor=start
+                    for(leg in estimate?.legs.orEmpty()) {
+                        val path=leg.path
+                        if(path.size<2) continue
+                        connect(cursor,path.first(),Color(0xff1769bd),true)
+                        val colour=when(leg.mode.lowercase()) {
+                            "walking" -> Color(0xff007c71)
+                            "bus","public-bus","tram" -> Color(0xffa65b00)
+                            else -> Color(0xff1769bd)
+                        }
+                        val line=Path()
+                        val first=screen(path.first().first,path.first().second)
+                        line.moveTo(first.x,first.y)
+                        for(k in 1 until path.size) {
+                            val point=screen(path[k].first,path[k].second)
+                            line.lineTo(point.x,point.y)
+                        }
+                        drawPath(line,colour,style=Stroke(3.dp.toPx()))
+                        cursor=path.last()
+                    }
+                    connect(cursor,end,Color(0xff1769bd),true)
+                }
+                val committedPosition=committedPoint?.let { StationDistances.position(it.station,it.stationLabel) }
+                if(committedPoint!=null) {
+                    val start=committedRoute?.legs?.firstOrNull { it.path.size>=2 }?.path?.firstOrNull() ?: here
+                    journey(start,committedPosition,committedRoute)
+                }
                 var previous=planStart
-                for(next in planned) {
-                    if(previous!=null && next!=null) drawLine(
-                        Color(0xff1769bd),screen(previous.first,previous.second),screen(next.first,next.second),
-                        strokeWidth=3.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(),6.dp.toPx()))
-                    )
-                    previous=next
+                for(i in planned.indices) {
+                    journey(previous,planned[i],proposed.getOrNull(i)?.estimate)
+                    previous=planned[i]
                 }
             }
             for(m in markers) {

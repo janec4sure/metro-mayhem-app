@@ -6,7 +6,7 @@ import java.util.*;
 
 public class CacheValidityChecks {
     static Leg leg(String mode,int minutes,String departure) {
-        return new Leg(mode,"Test",minutes,departure,"","","",false);
+        return new Leg(mode,"Test",minutes,departure,"","","",false,java.util.List.of());
     }
     public static void main(String[] args) {
         long now=Instant.parse("2026-12-19T13:00:00Z").toEpochMilli();

@@ -14,11 +14,11 @@ import kotlinx.serialization.json.*
 
 data class Checkpoint(val id: String, val name: String, val station: String, val points: Int, val bonus: Int = 0, val done: Boolean = false, val stationLabel: String = "", val service: Int = 4, val radiusMetres:Int = 100)
 data class Leg(val mode: String, val instruction: String, val minutes: Int,
-    val departure: String = "", val arrival: String = "", val stopId: String = "", val stopName: String = "", val disrupted:Boolean = false)
+    val departure: String = "", val arrival: String = "", val stopId: String = "", val stopName: String = "", val disrupted:Boolean = false, val path:List<Pair<Double,Double>> = emptyList())
 data class Arrival(val line:String,val destination:String,val platform:String,val seconds:Int)
 data class Estimate(val minutes: Int, val legs: List<Leg>)
 data class Origin(val id: String, val name: String)
-data class Commitment(val checkpointId:String,val arrivalAt:Long,val readyAt:Long)
+data class Commitment(val checkpointId:String,val arrivalAt:Long,val readyAt:Long,val route:Estimate?=null,val from:String="")
 data class RaceState(val checkpoints: List<Checkpoint>, val origin: Origin, val remaining: Int)
 data class Recommendation(val checkpoint: Checkpoint, val estimate: Estimate, val score: Double)
 
@@ -47,12 +47,45 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.intOrNull ?: 0
 private fun JsonElement?.obj() = this as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonElement?.arr() = this as? JsonArray ?: JsonArray(emptyList())
 
+/** TfL journey paths are JSON arrays of latitude/longitude pairs, encoded as a string. */
+internal fun parseJourneyPath(raw:String):List<Pair<Double,Double>> = try {
+    val pairs=json.parseToJsonElement(raw) as? JsonArray ?: JsonArray(emptyList())
+    pairs.mapNotNull { item ->
+        val a=item as? JsonArray ?: return@mapNotNull null
+        val lat=(a.getOrNull(0) as? JsonPrimitive)?.doubleOrNull
+        val lon=(a.getOrNull(1) as? JsonPrimitive)?.doubleOrNull
+        if(lat!=null && lon!=null && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+    }
+} catch (_:Exception) { emptyList() }
+
+private fun estimateJson(e:Estimate):JsonObject=buildJsonObject {
+    put("minutes",e.minutes)
+    put("legs",JsonArray(e.legs.map { l -> buildJsonObject {
+        put("mode",l.mode);put("instruction",l.instruction);put("minutes",l.minutes)
+        put("departure",l.departure);put("arrival",l.arrival);put("stopId",l.stopId)
+        put("stopName",l.stopName);put("disrupted",l.disrupted)
+        put("path",JsonArray(l.path.map { (lat,lon) -> JsonArray(listOf(JsonPrimitive(lat),JsonPrimitive(lon))) }))
+    } }))
+}
+private fun readEstimate(element:JsonElement?):Estimate? {
+    if(element !is JsonObject) return null
+    val legs=element["legs"].arr().map { item ->
+        val l=item.obj()
+        Leg(l["mode"].str(),l["instruction"].str(),l["minutes"].num(),l["departure"].str(),
+            l["arrival"].str(),l["stopId"].str(),l["stopName"].str(),l["disrupted"].str()=="true",
+            parseJourneyPath(l["path"]?.toString().orEmpty()))
+    }
+    return if(legs.isEmpty()) null else Estimate(element["minutes"].num(),legs)
+}
+
 fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null, walkingSpeed:Int=48) {
     writeStore(buildJsonObject {
         put("origin", buildJsonObject { put("id",origin.id); put("name",origin.name) })
         put("walkingSpeed",walkingSpeed); put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
         if(commitment!=null) put("commitment",buildJsonObject {
             put("checkpointId",commitment.checkpointId);put("arrivalAt",commitment.arrivalAt);put("readyAt",commitment.readyAt)
+            put("from",commitment.from)
+            commitment.route?.let { put("route",estimateJson(it)) }
         })
         if(finish!=null) put("finish",buildJsonObject { put("id",finish.id); put("name",finish.name) })
         put("points", JsonArray(points.map { p -> buildJsonObject {
@@ -70,7 +103,7 @@ fun loadRace(): Saved? = try {
         val id=it["checkpointId"].str()
         val arrival=it["arrivalAt"].str().toLongOrNull()
         val ready=it["readyAt"].str().toLongOrNull()
-        if(id.isNotBlank() && arrival!=null && ready!=null && ready>=arrival) Commitment(id,arrival,ready) else null
+        if(id.isNotBlank() && arrival!=null && ready!=null && ready>=arrival) Commitment(id,arrival,ready,readEstimate(it["route"]),it["from"].str()) else null
     },(root["walkingSpeed"]?.num() ?: 48).coerceIn(20,90))
 } catch (_: Exception) { null }
 
@@ -264,7 +297,8 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
         return Estimate(j["duration"].num(),j["legs"].arr().map { val l=it.obj()
             Leg(l["mode"].obj()["name"].str(),l["instruction"].obj()["summary"].str().ifBlank { "Continue" },l["duration"].num(),
                 l["departureTime"].str(),l["arrivalTime"].str(),l["departurePoint"].obj()["naptanId"].str(),
-                l["departurePoint"].obj()["commonName"].str(),l["isDisrupted"].str()=="true")
+                l["departurePoint"].obj()["commonName"].str(),l["isDisrupted"].str()=="true",
+                parseJourneyPath(l["path"].obj()["lineString"].str()))
         })
     }
     suspend fun arrivals(stop:String):List<Arrival> {

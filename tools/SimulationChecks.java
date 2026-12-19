@@ -22,7 +22,7 @@ public class SimulationChecks {
         if(!SimulationKt.validSimulationTime("2024-02-29T23:59")) throw new AssertionError();
         if(!TravelHintsKt.addLocalMinutes("2024-02-29T23:55",10).equals("2024-03-01T00:05")) throw new AssertionError();
         if(LivePlannerKt.issueFor(new TransitHttpError(429,false,60000,""))!=RouteIssue.RATE_LIMIT) throw new AssertionError();
-        var leg=new app.metromayhem.Leg("tube","Test",5,"2026-12-19T09:10:00","2026-12-19T09:15:00","","",false);
+        var leg=new app.metromayhem.Leg("tube","Test",5,"2026-12-19T09:10:00","2026-12-19T09:15:00","","",false,java.util.List.of());
         var estimate=new app.metromayhem.Estimate(5,java.util.List.of(leg));
         long board=Instant.parse("2026-12-19T09:10:00Z").toEpochMilli();
         if(!LivePlannerKt.estimateUsableAt(estimate,board,board-60000,board-60000) ||
