@@ -79,9 +79,13 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         val (c,z)=fitMap(markers+extra,if(showPlan) planStart ?: here else here,size)
         centre=c;zoom=z.toDouble()
     }
-    // Keep the camera where the user left it as GPS fixes arrive.
-    LaunchedEffect(markers,planned,showPlan,size) {
-        if(size.width>0 && size.height>0) fit()
+    // Fit once on entry. Subsequent planner and GPS updates leave the camera alone.
+    var fitted by remember { mutableStateOf(false) }
+    LaunchedEffect(size) {
+        if(!fitted && size.width>0 && size.height>0) {
+            fit()
+            fitted=true
+        }
     }
     val scale=2.0.pow(zoom).toFloat()
     val left=centre.x*scale-size.width/2f
