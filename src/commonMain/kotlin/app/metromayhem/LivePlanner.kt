@@ -100,7 +100,11 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,
                       finish:Origin?, reserve:Int, forcedId:String?, simulationTime:String?=null,
                       simulationBudget:Int?=null, publish:(LivePlan)->Unit) = coroutineScope {
-        val points=all.filter { !it.done }.take(16)
+        val points=all.filter { !it.done }.take(16).map {
+            it.copy(station=StationNames.resolve(it.station,it.stationLabel))
+        }
+        val originId=StationNames.resolve(origin.id,origin.name)
+        val finishId=finish?.let { StationNames.resolve(it.id,it.name) }
         val n=points.size
         val travel=Array(n+1) { IntArray(n) { UNREACHABLE } }
         val first=arrayOfNulls<Estimate>(n)
@@ -126,7 +130,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             return p
         }
         for(batch in points.indices.chunked(4)) {
-            val starts=batch.map { i -> async { route(origin.id,points[i].station,true,departure,record) } }.awaitAll()
+            val starts=batch.map { i -> async { route(originId,points[i].station,true,departure,record) } }.awaitAll()
             batch.forEachIndexed { k,i ->
                 checked++
                 val e=starts[k]
@@ -136,9 +140,9 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
         }
         if(end!=null && finish!=null) {
-            val sources=points.map { it.station }+origin.id
+            val sources=points.map { it.station }+originId
             for(batch in sources.indices.chunked(4)) {
-                val ends=batch.map { i -> async { route(sources[i],finish.id,false,departure,record) } }.awaitAll()
+                val ends=batch.map { i -> async { route(sources[i],finishId ?: finish.id,false,departure,record) } }.awaitAll()
                 batch.forEachIndexed { k,i ->
                     checked++
                     val e=ends[k]

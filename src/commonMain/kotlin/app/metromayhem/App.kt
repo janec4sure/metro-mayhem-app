@@ -385,7 +385,7 @@ private val shape=RoundedCornerShape(20.dp)
                         }
                         val location=remember(origin.id) { StationDistances.coordinates(origin.id) }
                         val distances=remember(location,points) {
-                            if(location==null) emptyMap() else points.associate { it.id to StationDistances.kilometres(location,it.station) }
+                            if(location==null) emptyMap() else points.associate { it.id to StationDistances.kilometres(location,StationNames.resolve(it.station,it.stationLabel)) }
                         }
                         val listed=remember(points,distances) {
                             if(location==null) points else points.sortedBy { distances[it.id] ?: Double.POSITIVE_INFINITY }

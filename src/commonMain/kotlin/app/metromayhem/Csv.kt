@@ -106,10 +106,12 @@ fun readCsv(input:String):List<CsvPoint> {
                             val coord=raw.split(",").map { it.trim().toDoubleOrNull() }
                             val isCoord=coord.size==2 && coord[0]!=null && coord[1]!=null &&
                                 coord[0]!! in -90.0..90.0 && coord[1]!! in -180.0..180.0
+                            val local=StationNames.resolve(raw)
                             val known=stations.find { it.id.equals(raw,true) || it.name.equals(raw,true) }
                             val station=when {
                                 isCoord -> Origin("${coord[0]},${coord[1]}",raw)
                                 known!=null -> known
+                                local!=raw -> Origin(local,raw)
                                 (raw.startsWith("HUB",true) || (raw.matches(Regex("[A-Za-z0-9]{8,}")) && raw.any { it.isDigit() })) -> Origin(raw,raw)
                                 else -> {
                                     val matches=api.search(raw)

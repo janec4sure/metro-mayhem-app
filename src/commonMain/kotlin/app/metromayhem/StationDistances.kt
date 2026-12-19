@@ -371,6 +371,8 @@ object StationDistances {
         }
     }
 
+    fun hasStation(id:String):Boolean = id in stations
+
     fun coordinates(id:String):Pair<Double,Double>? {
         val parts=id.split(",")
         if(parts.size!=2) return null

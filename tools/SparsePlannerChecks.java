@@ -1,5 +1,7 @@
 import app.metromayhem.PlannerKt;
 import app.metromayhem.LondonRailGraph;
+import app.metromayhem.StationNames;
+import app.metromayhem.StationDistances;
 import kotlin.Pair;
 import java.util.*;
 
@@ -32,6 +34,11 @@ public class SparsePlannerChecks {
         if(graph[0][1]>=PlannerKt.UNREACHABLE || graph[1][2]>=PlannerKt.UNREACHABLE ||
             graph[2][3]>=PlannerKt.UNREACHABLE || graph[0][4]!=PlannerKt.UNREACHABLE)
             throw new AssertionError("Elizabeth line graph coverage");
+        String westminster=StationNames.INSTANCE.resolve("HUBWSM","Westminster");
+        String charing=StationNames.INSTANCE.resolve("Charing Cross","Charing Cross");
+        if(!westminster.equals("940GZZLUWSM") || !charing.equals("940GZZLUCHX") ||
+           StationDistances.INSTANCE.kilometres(new Pair<>(51.50132,-0.124861),westminster)>0.01)
+            throw new AssertionError("Imported station resolution");
         System.out.println("Sparse search checked "+attempted.size()+" of 240 directed edges");
     }
 }
