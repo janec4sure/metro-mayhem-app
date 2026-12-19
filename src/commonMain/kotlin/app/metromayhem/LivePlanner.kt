@@ -112,7 +112,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val issues=mutableMapOf<RouteIssue,Int>()
         val record:(RouteIssue)->Unit={ issue -> issues[issue]=(issues[issue] ?: 0)+1 }
         val departure=simulationTime.orEmpty()
-        val total=n + n*(n-1) + if(finish==null) 0 else n+1
+        var total=n + minOf(n*(n-1),48) + if(finish==null) 0 else n+1
         suspend fun update():Plan {
             val budget=simulationBudget ?: ((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
             val matrix=Array(n+1) { travel[it].copyOf() }
@@ -125,7 +125,6 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             publish(LivePlan(p,points,p.order.firstOrNull()?.let { first[it] },checked,total,failed,epochMillis(),legs,first.toList(),forecastChecked,issues.toMap()))
             return p
         }
-        var lastStart=epochMillis()
         for(batch in points.indices.chunked(4)) {
             val starts=batch.map { i -> async { route(origin.id,points[i].station,true,departure,record) } }.awaitAll()
             batch.forEachIndexed { k,i ->
@@ -150,44 +149,34 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             }
         }
         update()
-        val rows=points.indices.sortedByDescending { i ->
-            (points[i].points+points[i].bonus).toDouble() / ((first[i]?.minutes ?: UNREACHABLE)+points[i].service+buffer).coerceAtLeast(1)
+        // Explore only edges that appear in promising routes. Failed edges are
+        // recorded too, so a missing journey cannot consume the budget repeatedly.
+        val attempted=mutableSetOf<Pair<Int,Int>>()
+        val rewards=points.map { it.points+it.bonus }.toIntArray()
+        val service=points.map { it.service }.toIntArray()
+        val forced=points.indexOfFirst { it.id==forcedId }
+        val localCosts=withContext(Dispatchers.Default) {
+            LondonRailGraph.estimates(points.map { it.station })
         }
-        // Check nearby onward stops across the whole list first. This gives the
-        // planner useful multi-stop options before the full matrix is available.
-        fun proximity(a:String,b:String, i:Int,j:Int):Double {
-            fun coordinates(id:String)=id.split(",").map { it.trim().toDoubleOrNull() }
-            val x=coordinates(a);val y=coordinates(b)
-            if(x.size==2 && y.size==2 && x.all { it!=null } && y.all { it!=null }) {
-                val dy=x[0]!!-y[0]!!
-                val dx=(x[1]!!-y[1]!!)*kotlin.math.cos(x[0]!!*kotlin.math.PI/180)
-                return dy*dy+dx*dx
-            }
-            return kotlin.math.abs((first[i]?.minutes ?: 1000)-(first[j]?.minutes ?: 1000)).toDouble()
-        }
-        val neighbours=rows.associateWith { i ->
-            points.indices.filter { it!=i }.sortedBy { j ->
-                proximity(points[i].station,points[j].station,i,j)
-            }
-        }
-        val edges=(0 until (n-1).coerceAtLeast(0)).flatMap { rank ->
-            rows.map { i -> i to neighbours.getValue(i)[rank] }
-        }
-        for(batch in edges.chunked(12)) {
-            val estimates=batch.map { (i,j) -> async { route(points[i].station,points[j].station,false,departure,record) } }.awaitAll()
+        val edgeBudget=minOf(n*(n-1),48)
+        while(attempted.size<edgeBudget) {
+            val budget=simulationBudget ?: ((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
+            val batch=suggestEdges(travel,rewards,service,budget,buffer,end,reserve,forced,
+                attempted,minOf(12,edgeBudget-attempted.size),localCosts)
+            if(batch.isEmpty()) break
+            attempted.addAll(batch)
+            val estimates=batch.map { (i,j) ->
+                async { route(points[i].station,points[j].station,false,departure,record) }
+            }.awaitAll()
             batch.forEachIndexed { k,(i,j) ->
                 checked++
                 val e=estimates[k]
                 if(e==null) failed++ else { travel[i][j]=e.minutes;routes[i][j]=e }
             }
-            if(simulationTime==null && epochMillis()-lastStart>=90_000) {
-                val fresh=points.map { p -> async { route(origin.id,p.station,true,departure,record) } }.awaitAll()
-                fresh.forEachIndexed { j,e -> first[j]=e;travel[n][j]=e?.minutes ?: UNREACHABLE }
-                lastStart=epochMillis()
-            }
             update()
             if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
         }
+        total=checked
         // Check the next few planned legs at their expected departure times.
         // A slower forecast raises the snapshot cost and triggers a new search.
         val candidate=update()
@@ -218,6 +207,6 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             arrival=forecast.legs.lastOrNull()?.arrival.orEmpty()
             previous=i
         }
-        if(changed || forecastChecked>0) update()
+        if(changed || forecastChecked>0 || issues.isNotEmpty()) update()
     }
 }

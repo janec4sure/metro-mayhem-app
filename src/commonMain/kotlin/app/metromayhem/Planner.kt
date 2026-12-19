@@ -93,3 +93,57 @@ fun solveRace(
     }
     return Plan(reverse.asReversed(),bestScore,bestTime,bestFinish)
 }
+
+/** Suggest missing edges using a beam of promising partial routes.
+ * Estimates guide exploration only. The final solver uses verified edges.
+ */
+fun suggestEdges(
+    travel:Array<IntArray>, rewards:IntArray, service:IntArray, budget:Int,
+    buffer:Int, finish:IntArray?, reserve:Int, forcedFirst:Int, attempted:Set<Pair<Int,Int>>,
+    limit:Int=12, localCosts:Array<IntArray>?=null
+):List<Pair<Int,Int>> {
+    val n=rewards.size
+    if(limit<=0) return emptyList()
+    data class Path(val mask:Int,val last:Int,val time:Int,val score:Int,
+                    val missing:List<Pair<Int,Int>>)
+    var beam=listOf(Path(0,n,0,0,emptyList()))
+    val proposals=mutableListOf<Pair<Double,List<Pair<Int,Int>>>>()
+    repeat(n) {
+        val next=mutableMapOf<Pair<Int,Int>,Path>()
+        for(path in beam) for(j in 0 until n) {
+            if(path.mask and (1 shl j)!=0 || (path.last==n && forcedFirst>=0 && j!=forcedFirst)) continue
+            val edge=path.last to j
+            val known=travel[path.last][j]
+            if(known>=UNREACHABLE && (edge in attempted || path.last==n)) continue
+            val local=localCosts?.get(path.last)?.get(j) ?: UNREACHABLE
+            val duration=if(known<UNREACHABLE) known else if(local<UNREACHABLE) local else
+                if(travel[n][path.last]>=UNREACHABLE || travel[n][j]>=UNREACHABLE) 15
+                else maxOf(8, kotlin.math.abs(travel[n][path.last]-travel[n][j])+5)
+            val time=path.time+duration+(if(duration>0) buffer else 0)+service[j]
+            if(time>budget) continue
+            val missing=if(known>=UNREACHABLE) path.missing+edge else path.missing
+            val candidate=Path(path.mask or (1 shl j),j,time,path.score+rewards[j],missing)
+            val key=candidate.mask to j
+            val old=next[key]
+            if(old==null || time+missing.size*4 < old.time+old.missing.size*4) next[key]=candidate
+        }
+        beam=next.values.sortedByDescending {
+            it.score - it.time*0.12 - it.missing.size*0.6
+        }.take(80)
+        for(path in beam) {
+            val end=finish?.get(path.last) ?: 0
+            if(path.missing.isNotEmpty() && end<UNREACHABLE && path.time+end+
+                (if(end>0) buffer else 0)+(if(finish!=null) reserve else 0)<=budget) {
+                proposals.add((path.score-path.time*0.12-path.missing.size*0.6) to path.missing)
+            }
+        }
+    }
+    val result=linkedSetOf<Pair<Int,Int>>()
+    for((_,edges) in proposals.sortedByDescending { it.first }) {
+        for(edge in edges) {
+            result.add(edge)
+            if(result.size>=limit) return result.toList()
+        }
+    }
+    return result.toList()
+}

@@ -78,6 +78,8 @@ private val shape=RoundedCornerShape(20.dp)
         simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
     }
     var live by remember { mutableStateOf<LivePlan?>(null) }
+    var planContext by remember { mutableStateOf<List<Any?>?>(null) }
+    var retainedPlan by remember { mutableStateOf(false) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
     TrackLocation(tracking,{next ->
@@ -90,20 +92,42 @@ private val shape=RoundedCornerShape(20.dp)
         else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey)
     }
     LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
-        busy=true; message=""; results=emptyList(); live=null
+        val context=listOf(points,origin,deadline,finish,buffer,reserve,forced,planner,simTime,simRemaining)
+        val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
+        retainedPlan=false
+        busy=true; message=""
+        if(previous==null) { results=emptyList(); live=null; planContext=null; updated=0L }
+        fun display(snapshot:LivePlan) {
+            live=snapshot
+            planContext=context
+            results=snapshot.plan.order.mapIndexedNotNull { i,index ->
+                snapshot.legs[i]?.let { Recommendation(snapshot.points[index],it,0.0) }
+            }
+            updated=snapshot.updated
+            message=if(snapshot.failed>0) "${snapshot.failed} travel estimates unavailable."
+                else if(snapshot.plan.order.isEmpty()) "No checkpoint fits the remaining time."
+                else ""
+        }
+        var latest:LivePlan?=null
         try {
             planner.build(origin,points,deadline,buffer,finish,reserve,forced,simTime,if(simTime!=null) simRemaining else null) { snapshot ->
-                live=snapshot
-                results=snapshot.plan.order.mapIndexedNotNull { i,index ->
-                    snapshot.legs[i]?.let { Recommendation(snapshot.points[index],it,0.0) }
-                }
-                updated=snapshot.updated
-                message=if(snapshot.failed>0) "${snapshot.failed} travel estimates unavailable."
-                    else if(snapshot.plan.order.isEmpty()) "No checkpoint fits the remaining time."
-                    else ""
+                latest=snapshot
+                // Keep a usable route visible while a compatible refresh is in progress.
+                if(previous==null) display(snapshot)
+            }
+            val replacement=latest
+            if(previous!=null && replacement!=null) {
+                val limited=RouteIssue.RATE_LIMIT in replacement.issues || RouteIssue.KEY_REJECTED in replacement.issues
+                if(limited || (replacement.plan.order.isEmpty() && replacement.failed>0)) {
+                    retainedPlan=true
+                    display(previous.copy(issues=replacement.issues))
+                } else display(replacement)
             }
         } catch (e:CancellationException) { throw e }
-        catch (_:Exception) { message="Can't reach TfL. Check your connection and refresh." }
+        catch (_:Exception) {
+            if(previous!=null) { retainedPlan=true; display(previous) }
+            message="Can't reach TfL. Check your connection and refresh."
+        }
         finally { busy=false }
     }
     LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy && simTime==null) refresh++ } }
@@ -213,6 +237,12 @@ private val shape=RoundedCornerShape(20.dp)
                             }
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
+                        }
+                        if(retainedPlan) {
+                            Text("Showing the last usable route · live refresh incomplete. Check for disruptions before travelling.",
+                                color=gold,fontSize=14.sp)
+                        } else if(busy && current!=null) {
+                            Text("Showing the previous route while checking updates.",color=gold,fontSize=14.sp)
                         }
                         if(live!=null && (busy || live!!.checked<live!!.total)) {
                             val l=live!!
