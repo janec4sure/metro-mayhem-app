@@ -172,6 +172,8 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                 val dash=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),5.dp.toPx()))
                 for(event in trace) {
                     val chosen=(event.from to event.to) in selectedEdges
+                    // The proposed route already renders this connection, including its geometry.
+                    if(chosen && showPlan) continue
                     val hasChoice=selectedEdges.any { it.first==event.from }
                     if(!showDiscarded && hasChoice && !chosen) continue
                     val a=StationDistances.position(event.from)

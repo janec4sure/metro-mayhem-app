@@ -1,6 +1,9 @@
 package app.metromayhem
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -11,6 +14,8 @@ private class RateGate(private val limit: Int) {
     private val mutex=Mutex()
     private val sent=mutableListOf<Long>()
     private var blockedUntil=0L
+    private var pacedUntil=0L
+    fun pacingMillis():Long=(pacedUntil-epochMillis()).coerceAtLeast(0)
     suspend fun backOff(duration:Long) { mutex.withLock { blockedUntil=maxOf(blockedUntil,epochMillis()+duration) } }
     fun cooldownMillis():Long=(blockedUntil-epochMillis()).coerceAtLeast(0)
     suspend fun acquire():Boolean {
@@ -20,7 +25,7 @@ private class RateGate(private val limit: Int) {
                 sent.removeAll { now-it>=60_000 }
                 if(now<blockedUntil) -1L
                 else if(sent.size<limit) { sent.add(now); 0L }
-                else (60_000-(now-sent.first())).coerceAtLeast(1)
+                else (60_000-(now-sent.first())).coerceAtLeast(1).also { pacedUntil=now+it }
             }
             if(wait<0L) return false
             if(wait==0L) return true
@@ -82,10 +87,14 @@ private fun rebaseEstimate(estimate:Estimate,reference:Long):Estimate {
     return estimate.copy(minutes=((arrival-reference+59999)/60000).toInt().coerceAtLeast(0))
 }
 
+data class RequestQueue(val queued:Int=0,val active:Int=0)
 data class TraceRequest(val from:String,val to:String,val departure:String,val status:String,val minutes:Int?=null)
 data class TraceSelection(val edges:Set<Pair<String,String>>)
 /** Builds a directed travel snapshot progressively. Reuses recent inter-stop estimates. */
 class LivePlanner(private val api: Transit, keyed: Boolean) {
+    private val queueState=MutableStateFlow(RequestQueue())
+    val queue=queueState.asStateFlow()
+    fun pacingMillis()=gate.pacingMillis()
     var onTrace:((TraceRequest)->Unit)?=null
     var onSelection:((TraceSelection)->Unit)?=null
     private val gate=RateGate(if(keyed) 450 else 45)
@@ -120,8 +129,12 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             return it
         }
         val cacheKey=Triple(from,to,depart)
-        return parallel.withPermit {
+        queueState.update { it.copy(queued=it.queued+1) }
+        var started=false
+        return try { parallel.withPermit {
             if(!gate.acquire()) { onIssue(RouteIssue.RATE_LIMIT);return@withPermit null }
+            started=true
+            queueState.update { it.copy(queued=it.queued-1,active=it.active+1) }
             onTrace?.invoke(TraceRequest(from,to,depart,"Requesting"))
             try {
                 var result=withTimeout(25000) { api.journey(from,to,depart=depart) }
@@ -147,6 +160,8 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 onTrace?.invoke(TraceRequest(from,to,depart,"Failed"))
                 onIssue(issueFor(e));null
             }
+        } } finally {
+            queueState.update { if(started) it.copy(active=it.active-1) else it.copy(queued=it.queued-1) }
         }
     }
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,

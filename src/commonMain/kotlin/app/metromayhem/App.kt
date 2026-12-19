@@ -95,6 +95,7 @@ private val shape=RoundedCornerShape(20.dp)
     var searchError by remember { mutableStateOf(false) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
+    val requestQueue by planner.queue.collectAsState()
     SideEffect {
         planner.onTrace=if(geekMode) { event ->
             trace[Triple(event.from,event.to,event.departure)]=event
@@ -197,17 +198,6 @@ private val shape=RoundedCornerShape(20.dp)
     }
     MaterialTheme(colorScheme=darkColorScheme(primary=lime,background=bg,surface=panel,onBackground=ink,onSurface=ink)) {
         Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
-            if(tab!=2) Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.size(42.dp).background(lime,RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
-                    Glyph("metro",bg,27.dp)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Metro Mayhem",fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=ink)
-                    Label("LONDON · RACE COMPANION")
-                }
-                IconButton(onClick={ dialog="settings" }) { Glyph("settings",muted,24.dp,"Race settings") }
-            }
             val scroll=rememberScrollState()
             Column((if(tab==2) Modifier.weight(1f).fillMaxWidth()
                 else Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal=20.dp,vertical=8.dp)),
@@ -574,10 +564,26 @@ private val shape=RoundedCornerShape(20.dp)
                                     DropdownMenuItem(text={Text("Map legend",color=ink)},onClick={options=false;dialog="mapLegend"})
                                 }
                             }
-                            if(geekMode) Text("Geek mode · ${trace.size} explored links · ${traceSelection.size} selected links",
-                                Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=24.dp)
-                                    .background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp),
-                                color=Color(0xff16303b),fontSize=11.sp)
+                            if(geekMode) {
+                                val clockTick=now
+                                val cooldown=if(clockTick>0) planner.cooldownMillis() else 0L
+                                val pacing=if(requestQueue.queued>0) planner.pacingMillis() else 0L
+                                fun countdown(ms:Long):String {
+                                    val seconds=(ms+999)/1000
+                                    return "${seconds/60}:${(seconds%60).toString().padStart(2,'0')}"
+                                }
+                                Column(Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=24.dp)
+                                    .background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp)) {
+                                    Text("Geek mode · ${trace.size} explored · ${traceSelection.size} selected",
+                                        color=Color(0xff16303b),fontSize=11.sp)
+                                    Text("${requestQueue.queued} queued · ${requestQueue.active} active",
+                                        color=Color(0xff16303b),fontSize=12.sp,fontWeight=FontWeight.Bold)
+                                    if(cooldown>0) Text("TfL cooldown · ${countdown(cooldown)}",
+                                        color=Color(0xffa34012),fontSize=12.sp)
+                                    else if(pacing>0) Text("Request pacing · ${countdown(pacing)}",
+                                        color=Color(0xffa34012),fontSize=12.sp)
+                                }
+                            }
                             if(unmapped>0) Text("$unmapped stops lack coordinates",
                                 Modifier.align(Alignment.CenterStart).padding(8.dp).background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp),
                                 color=Color(0xff16303b),fontSize=11.sp)
