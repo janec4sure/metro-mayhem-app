@@ -68,6 +68,7 @@ fun readCsv(input:String):List<CsvPoint> {
 @Composable fun CsvDialog(key:String,existingCount:Int,onDismiss:()->Unit,onImport:(List<Checkpoint>,Boolean)->Unit) {
     var input by remember { mutableStateOf("name,station,points,bonus,service_minutes\n") }
     var preview by remember { mutableStateOf(emptyList<Checkpoint>()) }
+    var fileLoaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var replace by remember { mutableStateOf(true) }
@@ -77,14 +78,23 @@ fun readCsv(input:String):List<CsvPoint> {
         title={Text("Import checkpoints")},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Choose a CSV file or paste CSV below. Use station names, TfL stop IDs or quoted latitude,longitude.")
-            CsvFileAction({input=it;preview=emptyList();error=""},{error=it})
-            OutlinedTextField(input,{input=it;preview=emptyList();error=""},label={Text("CSV data")},minLines=4)
+            CsvFileAction({input=it;fileLoaded=true;preview=emptyList();error=""},{error=it})
+            if(fileLoaded) {
+                Text("CSV file loaded · ${input.length} characters")
+                TextButton(onClick={fileLoaded=false}) { Text("Edit CSV text") }
+            } else {
+                OutlinedTextField(input,{input=it;preview=emptyList();error=""},label={Text("CSV data")},minLines=3,maxLines=6)
+            }
             Text("Optional columns: bonus, service_minutes.")
             Row { Checkbox(replace,{replace=it}); Text("Replace existing checkpoints",Modifier.padding(top=12.dp)) }
             if(error.isNotBlank()) Text(error,color=androidx.compose.ui.graphics.Color(0xffffc16b))
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(!replace && preview.size+existingCount>16) Text("Replace the existing list or remove checkpoints first. The limit is 16.")
-            preview.forEach { Text("${it.name} · ${it.points+it.bonus} pts · ${it.stationLabel}") }
+            if(preview.isNotEmpty()) {
+                Text("${preview.size} checkpoints ready to import")
+                preview.take(3).forEach { Text("${it.name} · ${it.points+it.bonus} pts · ${it.stationLabel}") }
+                if(preview.size>3) Text("And ${preview.size-3} more")
+            }
             if(preview.isEmpty()) TextButton(enabled=!busy,onClick={
                 scope.launch {
                     busy=true;error=""

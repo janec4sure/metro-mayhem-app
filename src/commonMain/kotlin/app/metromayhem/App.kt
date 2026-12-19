@@ -44,6 +44,7 @@ private val shape=RoundedCornerShape(20.dp)
     var tab by remember { mutableStateOf(0) }
     var dialog by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Checkpoint?>(null) }
+    var completing by remember { mutableStateOf<Checkpoint?>(null) }
     var selected by remember { mutableStateOf<Recommendation?>(null) }
     var selectedFrom by remember { mutableStateOf(origin.id) }
     var results by remember { mutableStateOf(emptyList<Recommendation>()) }
@@ -109,7 +110,7 @@ private val shape=RoundedCornerShape(20.dp)
                         Row(Modifier.fillMaxWidth().background(raised,shape).padding(17.dp),verticalAlignment=Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Label("TIME LEFT",lime)
-                                Text("${seconds/3600}h ${(seconds%3600)/60}m",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                                Text(if(seconds<60) "${seconds}s" else "${seconds/3600}h ${(seconds%3600)/60}m",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
                             }
                             Column(horizontalAlignment=Alignment.End) {
                                 Label("SCORE")
@@ -123,6 +124,14 @@ private val shape=RoundedCornerShape(20.dp)
                                 if(tracking) Text("GPS updates on",color=lime,fontSize=12.sp)
                             }
                             TextButton(onClick={dialog="origin"}) { Text("Change",color=lime) }
+                        }
+                        Row(Modifier.fillMaxWidth().background(panel,shape).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Label("FINISH")
+                                Text(finish?.name ?: "No finish set",color=if(finish==null) amber else ink,fontSize=16.sp)
+                                if(finish!=null) Text("${reserve} min safety reserve",color=muted,fontSize=12.sp)
+                            }
+                            TextButton(onClick={dialog="finish"}) {Text(if(finish==null) "Set finish" else "Change",color=lime)}
                         }
                         if(points == demo) Text("Example checkpoints · Replace these with your race list.",color=amber,fontSize=13.sp)
                         if(busy && live!=null) Text("Provisional plan · checking ${live!!.checked}/${live!!.total} routes",color=amber,fontSize=12.sp)
@@ -143,12 +152,7 @@ private val shape=RoundedCornerShape(20.dp)
                                 Text(current.estimate.legs.joinToString("  →  ") { it.mode.replaceFirstChar { c->c.uppercase() } },color=muted,fontSize=13.sp)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Action("View route", { selected=current;selectedFrom=origin.id; dialog="route" },true)
-                                    Action("Done", {
-                                        points=points.map { if(it.id==current.checkpoint.id) it.copy(done=true) else it }
-                                        tracking=false
-                                        forced=null
-                                        origin=Origin(current.checkpoint.station,checkpointStation(current.checkpoint))
-                                    })
+                                    Action("Done", { completing=current.checkpoint;dialog="complete" })
                                 }
                                 Text("Plan maximises estimated points within the deadline using available travel estimates.",color=muted,fontSize=12.sp)
                             }
@@ -161,7 +165,7 @@ private val shape=RoundedCornerShape(20.dp)
                             val l=live!!
                             CardBox {
                                 Label("PLAN SUMMARY",lime)
-                                Text("${l.plan.points} potential pts · ${l.plan.order.size} stops",color=ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
+                                Text("${l.plan.points} potential pts · ${l.plan.order.size} ${if(l.plan.order.size==1) "stop" else "stops"}",color=ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
                                 Text("${l.plan.minutes} min including tasks and buffers",color=muted,fontSize=13.sp)
                                 if(l.forecastChecked>0) Text("${l.forecastChecked} onward legs checked at planned times",color=muted,fontSize=12.sp)
                                 Text("${((deadline-now)/60000-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=lime,fontSize=13.sp)
@@ -242,8 +246,10 @@ private val shape=RoundedCornerShape(20.dp)
                                     Label(if(p.done) "DONE" else "${p.points+p.bonus} PTS",lime)
                                 }
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick={points=points.map { if(it.id==p.id) it.copy(done=!it.done) else it }
-                                        if(!p.done) { forced=null;tracking=false;origin=Origin(p.station,checkpointStation(p)) }}) {
+                                    TextButton(onClick={
+                                        if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
+                                        else { completing=p;dialog="complete" }
+                                    }) {
                                         Text(if(p.done) "Undo" else "Mark done",color=lime)
                                     }
                                     TextButton(onClick={editing=p;dialog="edit"}) { Text("Edit",color=muted) }
@@ -306,6 +312,22 @@ private val shape=RoundedCornerShape(20.dp)
             }
         }
         when(dialog) {
+            "complete" -> completing?.let { p ->
+                var earned by remember(p.id) { mutableStateOf(p.bonus.toString()) }
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,
+                    title={Text("Complete checkpoint",color=ink)},
+                    text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(p.name,color=ink,fontWeight=FontWeight.Bold)
+                        Text("Check in with the official race tracker first. Confirm the bonus actually earned.",color=muted)
+                        OutlinedTextField(earned,{earned=it.filter(Char::isDigit).take(4)},label={Text("Bonus earned")},singleLine=true)
+                        Text("Base points: ${p.points}",color=muted)
+                    }},
+                    confirmButton={TextButton(enabled=earned.toIntOrNull() in 0..9999,onClick={
+                        points=points.map { if(it.id==p.id) it.copy(done=true,bonus=earned.toInt()) else it }
+                        tracking=false;forced=null;origin=Origin(p.station,checkpointStation(p));dialog=""
+                    }) {Text("Confirm done",color=lime)}},
+                    dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+            }
             "key" -> {
                 var draft by remember { mutableStateOf(key) }
                 AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("TfL subscription key",color=ink)},
@@ -315,7 +337,7 @@ private val shape=RoundedCornerShape(20.dp)
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
             }
             "settings" -> { LaunchedEffect(Unit) { tab=2;dialog="" } }
-            "finish" -> OriginDialog(onDismiss={dialog=""},onChoose={finish=it;dialog=""})
+            "finish" -> OriginDialog(title="Choose finish",onDismiss={dialog=""},onChoose={finish=it;dialog=""})
             "csv" -> CsvDialog(key,points.size,onDismiss={dialog=""},onImport={ imported,replace ->
                 points=if(replace) imported else (points+imported).take(16)
                 dialog=""
@@ -365,13 +387,22 @@ private val shape=RoundedCornerShape(20.dp)
 private fun checkpointStation(p:Checkpoint)=p.stationLabel.ifBlank { stationName(p.station) }
 private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
 
-@Composable private fun OriginDialog(onDismiss:()->Unit,onChoose:(Origin)->Unit) {
+@Composable private fun OriginDialog(title:String="Choose origin",onDismiss:()->Unit,onChoose:(Origin)->Unit) {
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text("Choose origin",color=ink)},
+    var coordinates by remember { mutableStateOf("") }
+    val parts=coordinates.split(",").map { it.trim().toDoubleOrNull() }
+    val valid=parts.size==2 && parts[0]!=null && parts[1]!=null &&
+        parts[0]!! in -90.0..90.0 && parts[1]!! in -180.0..180.0
+    AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text(title,color=ink)},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Your location is sent to TfL to plan journeys.",color=muted,fontSize=12.sp)
             LocationAction({onChoose(it)},{error=it})
             if(error.isNotBlank()) Text(error,color=amber)
+            OutlinedTextField(coordinates,{coordinates=it},label={Text("Latitude, longitude")},singleLine=true)
+            TextButton(enabled=valid,onClick={
+                val id="${parts[0]},${parts[1]}"
+                onChoose(Origin(id,id))
+            }) {Text("Use coordinates",color=lime)}
             StationPicker(onChoose)
         }},confirmButton={TextButton(onClick=onDismiss) {Text("Close",color=lime)}})
 }

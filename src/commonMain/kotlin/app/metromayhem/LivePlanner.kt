@@ -100,12 +100,31 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val rows=points.indices.sortedByDescending { i ->
             (points[i].points+points[i].bonus).toDouble() / ((first[i]?.minutes ?: UNREACHABLE)+points[i].service+buffer).coerceAtLeast(1)
         }
-        for(i in rows) {
-            val destinations=points.indices.filter { it!=i }
-            val edges=destinations.map { j -> async { route(points[i].station,points[j].station,false) } }.awaitAll()
-            destinations.forEachIndexed { k,j ->
+        // Check nearby onward stops across the whole list first. This gives the
+        // planner useful multi-stop options before the full matrix is available.
+        fun proximity(a:String,b:String, i:Int,j:Int):Double {
+            fun coordinates(id:String)=id.split(",").map { it.trim().toDoubleOrNull() }
+            val x=coordinates(a);val y=coordinates(b)
+            if(x.size==2 && y.size==2 && x.all { it!=null } && y.all { it!=null }) {
+                val dy=x[0]!!-y[0]!!
+                val dx=(x[1]!!-y[1]!!)*kotlin.math.cos(x[0]!!*kotlin.math.PI/180)
+                return dy*dy+dx*dx
+            }
+            return kotlin.math.abs((first[i]?.minutes ?: 1000)-(first[j]?.minutes ?: 1000)).toDouble()
+        }
+        val neighbours=rows.associateWith { i ->
+            points.indices.filter { it!=i }.sortedBy { j ->
+                proximity(points[i].station,points[j].station,i,j)
+            }
+        }
+        val edges=(0 until (n-1).coerceAtLeast(0)).flatMap { rank ->
+            rows.map { i -> i to neighbours.getValue(i)[rank] }
+        }
+        for(batch in edges.chunked(12)) {
+            val estimates=batch.map { (i,j) -> async { route(points[i].station,points[j].station,false) } }.awaitAll()
+            batch.forEachIndexed { k,(i,j) ->
                 checked++
-                val e=edges[k]
+                val e=estimates[k]
                 if(e==null) failed++ else { travel[i][j]=e.minutes;routes[i][j]=e }
             }
             if(epochMillis()-lastStart>=90_000) {

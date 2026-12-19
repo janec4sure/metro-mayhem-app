@@ -14,7 +14,7 @@ The example checkpoints are fictional. The companion does not submit evidence, c
 
 ### CSV format
 
-See [examples/checkpoints.csv](examples/checkpoints.csv).
+See [examples/checkpoints.csv](examples/checkpoints.csv) and the [six historical London fixtures](tests/fixtures/historical/README.md). Historical coordinates are approximate and task times are assumed.
 
 ```csv
 name,station,points,bonus,service_minutes

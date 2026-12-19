@@ -6,6 +6,7 @@ STDLIB=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org
 CLASSES=build/tmp/kotlin-classes/debug
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-javac -cp "$CLASSES:$STDLIB" -d "$OUT" tools/PlannerStress.java tools/DisruptionStress.java
+javac -cp "$CLASSES:$STDLIB" -d "$OUT" tools/PlannerStress.java tools/DisruptionStress.java tools/FixtureChecks.java
 java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" PlannerStress
 java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" DisruptionStress
+java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" FixtureChecks
