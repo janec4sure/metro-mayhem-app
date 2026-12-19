@@ -142,6 +142,15 @@ private val shape=RoundedCornerShape(20.dp)
     val score=points.filter { it.done }.sumOf { it.points+it.bonus }
     val feasible=results
     val current=feasible.firstOrNull()
+    val arrivalMinutes=remember(feasible,buffer) {
+        var elapsed=0
+        feasible.map { stop ->
+            val travel=stop.estimate.minutes
+            val arrival=elapsed+travel+(if(travel>0) buffer else 0)
+            elapsed=arrival+stop.checkpoint.service
+            arrival
+        }
+    }
     MaterialTheme(colorScheme=darkColorScheme(primary=lime,background=bg,surface=panel,onBackground=ink,onSurface=ink)) {
         Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
@@ -238,6 +247,38 @@ private val shape=RoundedCornerShape(20.dp)
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
                         }
+                        if(feasible.size>1) CardBox {
+                            Label("AFTER NEXT",mint)
+                            Text("Upcoming stops",color=ink,fontWeight=FontWeight.Bold,fontSize=18.sp)
+                            feasible.drop(1).forEachIndexed { index,r ->
+                                if(index>0) HorizontalDivider(color=raised)
+                                Row(verticalAlignment=Alignment.CenterVertically,
+                                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(34.dp).background(mint.copy(alpha=.14f),RoundedCornerShape(10.dp)),
+                                        contentAlignment=Alignment.Center) {
+                                        Text("${index+2}".padStart(2,'0'),color=mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                                        Text(checkpointStation(r.checkpoint),color=muted,fontSize=12.sp)
+                                    }
+                                }
+                                Text("${r.estimate.minutes} min travel · ${r.checkpoint.service} min task",
+                                    color=sky,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
+                                Text("Arrive in ~${arrivalMinutes[index+1]} min from now",color=muted,fontSize=12.sp)
+                                Row(Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    r.estimate.legs.map { it.mode }.distinct().forEach { ModeChip(it) }
+                                }
+                                if(r.estimate.legs.any { it.disrupted })
+                                    Text("Route disruption",color=coral,fontSize=12.sp)
+                                TextButton(onClick={
+                                    selected=r
+                                    selectedFrom=feasible[index].checkpoint.station
+                                    dialog="route"
+                                }) { Text("View leg",color=lime) }
+                            }
+                        }
                         if(retainedPlan) {
                             Text("Showing the last usable route · live refresh incomplete. Check for disruptions before travelling.",
                                 color=gold,fontSize=14.sp)
@@ -323,25 +364,6 @@ private val shape=RoundedCornerShape(20.dp)
                                         RouteIssue.SERVER -> "TfL service error"
                                     }}",color=muted,fontSize=12.sp)
                                 }
-                            }
-                        }
-                        feasible.drop(1).forEachIndexed { index,r ->
-                            CardBox {
-                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Box(Modifier.size(34.dp).background(mint.copy(alpha=.14f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center) {
-                                        Text("${index+2}".padStart(2,'0'),color=mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=17.sp)
-                                        Text(checkpointStation(r.checkpoint),color=muted,fontSize=13.sp)
-                                    }
-                                    Glyph("clock",sky,16.dp);Spacer(Modifier.width(4.dp))
-                                    Text("${r.estimate.minutes}m",color=sky,fontWeight=FontWeight.Bold)
-                                }
-                                TextButton(onClick={selected=r
-                                    selectedFrom=if(index==0) current!!.checkpoint.station else feasible[index].checkpoint.station
-                                    dialog="route"}) { Text("Next leg · ${r.checkpoint.points+r.checkpoint.bonus} pts",color=lime) }
                             }
                         }
                         if(live!=null) {
