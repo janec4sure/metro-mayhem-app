@@ -16,8 +16,8 @@ import kotlinx.coroutines.delay
     LaunchedEffect(Unit) { while(true) { now=epochMillis();delay(5000) } }
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text("Active · ${stats.active}",color=mint,fontWeight=FontWeight.Bold)
-        if(stats.blockedUntil>now) {
-            Text("${stats.limitedKey} limited · retry in ${(stats.blockedUntil-now+999)/1000}s",
+        stats.cooldowns.filterValues { it>now }.forEach { (slot,until) ->
+            Text("$slot limited · retry in ${(until-now+999)/1000}s",
                 color=coral,fontWeight=FontWeight.Bold)
         }
         if(hasBackup && stats.active=="Backup") {
@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
                     color=sky,fontSize=12.sp)
             }
         }
-        Text("Counts cover this connection session. Limits pause both keys.",
+        Text("Counts cover this connection session. Each key follows its own retry delay.",
             color=sky,fontSize=12.sp)
     }
 }

@@ -512,7 +512,7 @@ private val shape=RoundedCornerShape(20.dp)
                             visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
                         OutlinedTextField(backupDraft,{backupDraft=it},label={Text("Backup key · optional")},singleLine=true,
                             visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-                        Text("Backup is used when the primary is rejected or unavailable. Rate limits pause requests for both keys.",color=muted,fontSize=12.sp)
+                        Text("Backup is tried when the primary is limited, rejected or unavailable. Each key has its own retry delay.",color=muted,fontSize=12.sp)
                         if(backupDraft.isNotBlank() && (draft.isBlank() || draft.trim()==backupDraft.trim()))
                             Text("Enter a different primary key before adding a backup.",color=coral,fontSize=12.sp)
                     }},

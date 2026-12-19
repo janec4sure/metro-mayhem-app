@@ -95,7 +95,7 @@ data class ConnectionEvent(val at:Long,val message:String)
 data class ConnectionStats(
     val active:String="Primary", val totals:Map<String,RequestCount> = emptyMap(),
     val recent:List<RequestEvent> = emptyList(), val activity:List<ConnectionEvent> = emptyList(),
-    val blockedUntil:Long=0, val limitedKey:String=""
+    val cooldowns:Map<String,Long> = emptyMap(), val limitedKey:String=""
 )
 
 /** One connection is shared by planning, search and route details for the app session. */
@@ -122,8 +122,8 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
     private suspend fun send(url:String,slot:String,secret:String,auth:TflAuth,
                              block:HttpRequestBuilder.()->Unit):HttpResponse {
         val state=stats.value
-        if(state.blockedUntil>epochMillis())
-            throw TransitHttpError(429,false,state.blockedUntil-epochMillis(),state.limitedKey)
+        val remaining=(state.cooldowns[slot] ?: 0)-epochMillis()
+        if(remaining>0) throw TransitHttpError(429,false,remaining,slot)
         val response=try {
             client.get(url) { authenticate(secret,auth);block() }
         } catch(e:CancellationException) { throw e }
@@ -137,7 +137,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             count(slot,false,limited)
             if(limited) {
                 val until=epochMillis()+e.retryAfterMillis
-                mutableStats.update { it.copy(blockedUntil=maxOf(it.blockedUntil,until),limitedKey=slot) }
+                mutableStats.update { it.copy(cooldowns=it.cooldowns+(slot to maxOf(it.cooldowns[slot] ?: 0,until)),limitedKey=slot) }
                 event("Rate limited · $slot")
             }
             throw TransitHttpError(e.status,e.keyRejected,e.retryAfterMillis,slot)
@@ -152,12 +152,18 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             resolved ?: run {
                 val selected=try { probe(TflAuth.SUBSCRIPTION);TflAuth.SUBSCRIPTION }
                 catch(e:TransitHttpError) {
-                    if(!e.keyRejected) throw e
-                    try { probe(TflAuth.APP_KEY);TflAuth.APP_KEY }
-                    catch(other:TransitHttpError) {
-                        if(!other.keyRejected) throw other
-                        // Let the normal request path try an authorised backup.
-                        TflAuth.SUBSCRIPTION
+                    if(e.status==429 && !e.keyRejected && backup.isNotBlank()) TflAuth.SUBSCRIPTION
+                    else {
+                        if(!e.keyRejected) throw e
+                        try { probe(TflAuth.APP_KEY);TflAuth.APP_KEY }
+                        catch(other:TransitHttpError) {
+                            if(other.status==429 && !other.keyRejected && backup.isNotBlank()) TflAuth.APP_KEY
+                            else {
+                                if(!other.keyRejected) throw other
+                                // Let the normal request path try an authorised backup.
+                                TflAuth.SUBSCRIPTION
+                            }
+                        }
                     }
                 }
                 resolved=selected
@@ -177,26 +183,48 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
     private suspend fun request(url:String,block:HttpRequestBuilder.()->Unit={}):HttpResponse {
         val auth=resolveMode()
         val primary=if(key.isBlank()) "Anonymous" else "Primary"
-        val useBackup=backup.isNotBlank() && key.isNotBlank() && stats.value.active=="Backup"
-        if(useBackup) {
-            try { return send(url,"Backup",backup,auth,block) }
-            catch(e:CancellationException) { throw e }
+        val hasBackup=key.isNotBlank() && backup.isNotBlank()
+        val state=stats.value
+        val now=epochMillis()
+        // Return to the primary after its rate-limit window, while keeping other
+        // failovers sticky until the user requests a retry or the backup fails.
+        val primaryReadyAfterLimit=state.cooldowns[primary]?.let { it<=now }==true
+        val preferBackup=hasBackup && state.active=="Backup" && !primaryReadyAfterLimit
+        if(primaryReadyAfterLimit) mutableStats.update { it.copy(cooldowns=it.cooldowns-primary) }
+        val slots=if(!hasBackup) listOf(primary) else if(preferBackup) listOf("Backup",primary)
+            else listOf(primary,"Backup")
+        var last:Exception?=null
+        var reason="primary unavailable"
+        for(slot in slots) {
+            try {
+                val response=send(url,slot,if(slot=="Backup") backup else key,auth,block)
+                if(stats.value.active!=slot) {
+                    val why=if(slot==primary && primaryReadyAfterLimit) "primary cooldown ended"
+                        else reason
+                    switchTo(slot,why)
+                }
+                return response
+            } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
-                if(e is TransitHttpError && !e.keyRejected && e.status<500) throw e
-                val result=send(url,primary,key,auth,block)
-                switchTo(primary,"backup unavailable")
-                return result
+                last=e
+                val retryable=e !is TransitHttpError || e.keyRejected || e.status==429 || e.status>=500
+                if(!retryable) throw e
+                reason=when {
+                    e is TransitHttpError && e.keyRejected -> "$slot key rejected"
+                    e is TransitHttpError && e.status==429 -> "$slot rate limited"
+                    else -> "$slot unavailable"
+                }
             }
         }
-        try { return send(url,primary,key,auth,block) }
-        catch(e:CancellationException) { throw e }
-        catch(e:Exception) {
-            val mayFailover=e !is TransitHttpError || e.keyRejected || e.status>=500
-            if(!mayFailover || backup.isBlank() || key.isBlank()) throw e
-            val result=send(url,"Backup",backup,auth,block)
-            switchTo("Backup",if(e is TransitHttpError && e.keyRejected) "primary key rejected" else "primary unavailable")
-            return result
+        // If every configured key is cooling down, resume when the first is ready.
+        val current=stats.value
+        val earliest=slots.mapNotNull { slot -> current.cooldowns[slot]?.let { slot to it } }
+            .filter { it.second>epochMillis() }.minByOrNull { it.second }
+        if(earliest!=null && slots.all { (current.cooldowns[it] ?: 0)>epochMillis() }) {
+            mutableStats.update { it.copy(limitedKey=earliest.first) }
+            throw TransitHttpError(429,false,(earliest.second-epochMillis()).coerceAtLeast(1),earliest.first)
         }
+        throw last ?: IllegalStateException("No TfL key available")
     }
     suspend fun checkConnection():TflAuth {
         val auth=resolveMode()
