@@ -33,10 +33,11 @@ android {
         applicationId = "app.metromayhem.race"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
+    sourceSets["main"].res.srcDir("src/androidMain/res")
     buildTypes {
         getByName("release") {
             // Preview distribution uses the same signing key as debug previews.
