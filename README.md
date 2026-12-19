@@ -4,7 +4,7 @@ An independent London race-planning companion for Lupine Racing's Metro Mayhem f
 
 ## Race day
 
-1. Enter the actual deadline and optional finish station under **Settings**. Set the journey buffer and finish reserve to suit the event.
+1. Set the official London finish date and time from the **Race** screen or **Settings**. Enter it as `YYYY-MM-DD HH:mm:ss` (seconds optional). The app counts down to that fixed deadline. Choose an optional finish station and set the journey buffer and finish reserve in **Settings**.
 2. Open **Checkpoints → Import CSV**. Choose a file or paste data, validate the preview, then import. Replacing the example list is the default.
 3. Choose your starting station or enable foreground GPS from **Race → Change**.
 4. Follow the next checkpoint and open **View route** for leg instructions and times. Mark a task done after checking in with the official Lupine tracker.

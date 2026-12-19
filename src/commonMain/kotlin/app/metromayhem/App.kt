@@ -63,7 +63,6 @@ private val shape=RoundedCornerShape(20.dp)
     var updated by remember { mutableStateOf(0L) }
     var refresh by remember { mutableStateOf(0) }
     var forced by remember { mutableStateOf<String?>(null) }
-    var minutesInput by remember { mutableStateOf("") }
     var showChoices by remember { mutableStateOf(false) }
     var tracking by remember { mutableStateOf(false) }
     var finish by remember { mutableStateOf(saved?.finish) }
@@ -150,6 +149,13 @@ private val shape=RoundedCornerShape(20.dp)
                             Box(Modifier.width(1.dp).height(36.dp).background(muted.copy(alpha=.25f)))
                             Spacer(Modifier.width(14.dp))
                             StatTile("score","$score","Points",gold,Modifier.weight(.8f))
+                        }
+                        if(simTime==null) {
+                            TextButton(onClick={dialog="raceFinish"}) {
+                                Glyph("flag",mint,18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Finish · ${londonDateTime(deadline).replace('T',' ')}",color=mint,fontSize=14.sp)
+                            }
                         }
                         if(current!=null) {
                             Column(Modifier.fillMaxWidth().background(Color(0xff19352f),shape)
@@ -373,15 +379,15 @@ private val shape=RoundedCornerShape(20.dp)
                         SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
                             onEdit={dialog="simulation"},onAdvance={advanceSimulation(it)})
                         CardBox {
-                            SectionHeading("clock","Time remaining",sky)
-                            Text("$mins minutes",color=lime,fontSize=22.sp)
-                            Row { Action("− 15 min",{if(simTime!=null) simRemaining=(simRemaining-15).coerceAtLeast(0) else deadline-=900000}); Spacer(Modifier.width(8.dp)); Action("+ 15 min",{if(simTime!=null) simRemaining=(simRemaining+15).coerceAtMost(1440) else deadline+=900000}) }
-                            Action("Start a 5-hour window",{if(simTime!=null) simRemaining=300 else deadline=epochMillis()+18000000})
-                            OutlinedTextField(minutesInput,{minutesInput=it.filter(Char::isDigit).take(4)},label={Text("Minutes remaining")},singleLine=true)
-                            TextButton(enabled=minutesInput.toIntOrNull() in 1..1440,onClick={
-                                if(simTime!=null) simRemaining=minutesInput.toInt() else deadline=epochMillis()+minutesInput.toInt()*60000L
-                                minutesInput=""
-                            }) { Text("Set remaining time",color=lime) }
+                            SectionHeading("clock","Race finish",sky)
+                            if(simTime==null) {
+                                Text(londonDateTime(deadline).replace('T',' '),color=lime,fontSize=20.sp)
+                                Text("London local time · $mins minutes remaining",color=muted)
+                                Action("Set finish date and time",{dialog="raceFinish"},true)
+                            } else {
+                                Text("$mins minutes remaining in simulation",color=violet)
+                                Action("Edit simulation clock",{dialog="simulation"})
+                            }
                         }
                         CardBox {
                             SectionHeading("pin","Starting point",sky)
@@ -425,6 +431,7 @@ private val shape=RoundedCornerShape(20.dp)
             }
         }
         when(dialog) {
+            "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
                     if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key)
