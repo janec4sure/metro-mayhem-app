@@ -1,24 +1,28 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package app.metromayhem
 
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.UIKitView
-import platform.CoreGraphics.CGRectMake
-import platform.WebKit.WKWebView
-import platform.WebKit.WKWebViewConfiguration
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import org.jetbrains.skia.Image
+import kotlinx.cinterop.*
+import platform.Foundation.*
 
-@Composable actual fun MapSurface(html:String,modifier:Modifier) {
-    val loaded=remember { mutableListOf<String>() }
-    UIKitView(modifier=modifier,factory={
-        WKWebView(frame=CGRectMake(0.0,0.0,0.0,0.0),configuration=WKWebViewConfiguration()).apply {
-            customUserAgent="MetroMayhem/2.0"
-        }
-    },update={ view ->
-        if(loaded.firstOrNull()!=html) {
-            loaded.clear();loaded.add(html)
-            view.loadHTMLString(html,baseURL=null)
-        }
-    })
+actual fun decodeMapTile(bytes:ByteArray):ImageBitmap? = try {
+    Image.makeFromEncoded(bytes).toComposeImageBitmap()
+} catch (_:Exception) { null }
+
+private fun cachePath(key:String):String =
+    (NSSearchPathForDirectoriesInDomains(NSCachesDirectory,NSUserDomainMask,true).first() as String)+"/metro-map-"+key
+
+actual fun readMapCache(key:String):ByteArray? = try {
+    val data=NSData.dataWithContentsOfFile(cachePath(key))
+    if(data==null || data.length==0UL) null else data.bytes?.readBytes(data.length.toInt())
+} catch (_:Exception) { null }
+
+actual fun writeMapCache(key:String,bytes:ByteArray) {
+    if(bytes.isEmpty()) return
+    bytes.usePinned { pinned ->
+        NSData.create(bytes=pinned.addressOf(0),length=bytes.size.toULong()).writeToFile(cachePath(key),atomically=true)
+    }
 }

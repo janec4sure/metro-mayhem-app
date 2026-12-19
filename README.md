@@ -90,3 +90,10 @@ The seeded tests compare the planner against a separate brute-force oracle on 3,
 - [TfL walking map](https://tfl.gov.uk/cdn/static/cms/documents/walking-tube-map-zones-1-3.pdf) and [out-of-station interchanges](https://tfl.gov.uk/corporate/publications-and-reports/out-of-station-interchanges).
 
 Powered by the Transport for London Journey Planner API. This app is independent of TfL and Lupine Racing.
+
+### Android preview releases
+
+Run `./gradlew assembleRelease` for the smaller, minified preview APK in
+`build/outputs/apk/release/`. Run `./gradlew assembleDebug` for the debug APK.
+Both preview variants use the same debug signing configuration for in-place
+updates. Production distribution would require a private release signing key.
