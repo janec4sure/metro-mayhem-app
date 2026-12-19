@@ -182,6 +182,7 @@ private val shape=RoundedCornerShape(20.dp)
                                         Text("Route disruption",color=coral,fontWeight=FontWeight.Bold,fontSize=13.sp)
                                     }
                                 }
+                                ExternalMapsButton(current.checkpoint)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Button(onClick={selected=current;selectedFrom=origin.id;dialog="route"},
                                         colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
@@ -352,6 +353,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     Text(checkpointStation(p),color=muted,fontSize=12.sp,maxLines=1,
                                         overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     PointBadge(p.points+p.bonus,p.done)
+                                    ExternalMapsButton(p)
                                 }
                                 IconButton(onClick={
                                     if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
@@ -503,6 +505,7 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                             }
                         }
+                        ExternalMapsButton(r.checkpoint)
                         TextButton(onClick={dialog="help"}) {Text("Travel options & shortcuts",color=lime)}
                         if(tightChanges(r.estimate.legs).isNotEmpty()) Text("Tight change · Check live departures in travel options.",color=amber,fontSize=12.sp)
                         Text("Check in using the official race app at the task location.",color=muted,fontSize=12.sp)
@@ -624,3 +627,40 @@ private fun locationMoved(old:Origin,next:Origin):Boolean {
 
 private fun Modifier.selectableTab(selected:Boolean,onClick:()->Unit):Modifier =
     this.semantics { this.selected=selected; role=Role.Tab }.clickable(role=Role.Tab,onClick=onClick)
+
+// Percent-encode UTF-8 for map search URLs, including station names containing & or apostrophes.
+private fun mapQueryEncode(value:String):String = buildString {
+    val hex="0123456789ABCDEF"
+    for(byte in value.encodeToByteArray()) {
+        val n=byte.toInt() and 255
+        if(n in 65..90 || n in 97..122 || n in 48..57 || n==45 || n==46 || n==95 || n==126)
+            append(n.toChar())
+        else { append('%');append(hex[n shr 4]);append(hex[n and 15]) }
+    }
+}
+
+@Composable private fun ExternalMapsButton(p:Checkpoint) {
+    val uri=androidx.compose.ui.platform.LocalUriHandler.current
+    val coordinate=p.station.split(",").map { it.trim().toDoubleOrNull() }
+    val isCoordinate=coordinate.size==2 && coordinate[0]!=null && coordinate[1]!=null &&
+        coordinate[0]!! in -90.0..90.0 && coordinate[1]!! in -180.0..180.0
+    val query=if(isCoordinate) p.station else {
+        val label=checkpointStation(p)
+        if(label.startsWith("940") || label.startsWith("HUB")) p.name + ", London"
+        else label + ", London"
+    }
+    val encoded=mapQueryEncode(query)
+    var failed by remember(p.id) { mutableStateOf(false) }
+    fun open(url:String) {
+        try { uri.openUri(url);failed=false } catch (_:Exception) { failed=true }
+    }
+    Column {
+        TextButton(onClick={open("https://www.google.com/maps/search/?api=1&query=$encoded")}) {
+            Glyph("pin",mint,17.dp);Spacer(Modifier.width(4.dp));Text("Open in Google Maps",color=lime)
+        }
+        if(platformName().contains("iOS",ignoreCase=true)) {
+            TextButton(onClick={open("https://maps.apple.com/?q=$encoded")}) {Text("Apple Maps",color=lime)}
+        }
+    }
+    if(failed) Text("Could not open maps. Search for $query in your maps app.",color=amber,fontSize=13.sp)
+}
