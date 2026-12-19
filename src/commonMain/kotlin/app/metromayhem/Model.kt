@@ -4,6 +4,8 @@ import io.ktor.client.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
 data class Checkpoint(val id: String, val name: String, val station: String, val points: Int, val bonus: Int = 0, val done: Boolean = false, val stationLabel: String = "", val service: Int = 4)
@@ -40,23 +42,23 @@ private fun JsonElement?.num() = (this as? JsonPrimitive)?.intOrNull ?: 0
 private fun JsonElement?.obj() = this as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonElement?.arr() = this as? JsonArray ?: JsonArray(emptyList())
 
-fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="") {
+fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION) {
     writeStore(buildJsonObject {
         put("origin", buildJsonObject { put("id",origin.id); put("name",origin.name) })
-        put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key)
+        put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name)
         if(finish!=null) put("finish",buildJsonObject { put("id",finish.id); put("name",finish.name) })
         put("points", JsonArray(points.map { p -> buildJsonObject {
             put("id",p.id); put("name",p.name); put("station",p.station); put("points",p.points); put("bonus",p.bonus); put("done",p.done); put("stationLabel",p.stationLabel); put("service",p.service)
         } }))
     }.toString())
 }
-data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="")
+data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION)
 fun loadRace(): Saved? = try {
     val root = json.parseToJsonElement(readStore() ?: error("empty")).obj()
     val o = root["origin"].obj()
     Saved(root["points"].arr().map { val p = it.obj()
         Checkpoint(p["id"].str(),p["name"].str(),p["station"].str(),p["points"].num(),p["bonus"].num(),p["done"].str()=="true",p["stationLabel"].str(),p["service"]?.num() ?: 4)
-    },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str())
+    },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str(),TflAuth.values().firstOrNull { it.name==root["auth"].str() } ?: TflAuth.SUBSCRIPTION)
 } catch (_: Exception) { null }
 
 class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryAfterMillis:Long=60000):Exception("TfL HTTP $status")
@@ -74,18 +76,51 @@ private suspend fun HttpResponse.requireTfLSuccess() {
 }
 class NoJourney:Exception("TfL returned no journeys")
 
-class Transit(private val key: String = "") {
+enum class TflAuth(val label:String) {
+    SUBSCRIPTION("Subscription key"),
+    APP_KEY("App key"),
+    AUTOMATIC("Automatic")
+}
+
+class Transit(private val key: String = "", private val mode:TflAuth=TflAuth.SUBSCRIPTION) {
     private val client = HttpClient()
-    suspend fun checkConnection() {
-        val response=client.get("https://api.tfl.gov.uk/StopPoint/Meta/Modes") {
-            if(key.isNotBlank()) parameter("subscription-key",key)
-        }
+    private val authMutex=Mutex()
+    private var resolved:TflAuth?=null
+    private fun HttpRequestBuilder.authenticate(auth:TflAuth) {
+        if(key.isNotBlank()) parameter(if(auth==TflAuth.APP_KEY) "app_key" else "subscription-key",key)
+    }
+    private suspend fun probe(auth:TflAuth) {
+        val response=client.get("https://api.tfl.gov.uk/StopPoint/Meta/Modes") { authenticate(auth) }
         response.requireTfLSuccess()
     }
+    private suspend fun resolveMode():TflAuth {
+        if(mode!=TflAuth.AUTOMATIC || key.isBlank()) return if(mode==TflAuth.AUTOMATIC) TflAuth.SUBSCRIPTION else mode
+        return authMutex.withLock {
+            resolved ?: run {
+                val selected=try {
+                    probe(TflAuth.SUBSCRIPTION)
+                    TflAuth.SUBSCRIPTION
+                } catch(e:TransitHttpError) {
+                    if(!e.keyRejected) throw e
+                    probe(TflAuth.APP_KEY)
+                    TflAuth.APP_KEY
+                }
+                resolved=selected
+                selected
+            }
+        }
+    }
+    /** Reports the parameter used for this request, without exposing the key. */
+    suspend fun checkConnection():TflAuth {
+        val auth=resolveMode()
+        probe(auth)
+        return auth
+    }
     suspend fun search(query: String): List<Origin> {
+        val auth=resolveMode()
         val response = client.get("https://api.tfl.gov.uk/StopPoint/Search/${query}") {
             parameter("modes","tube,dlr,overground,elizabeth-line")
-            if(key.isNotBlank()) parameter("subscription-key",key)
+            authenticate(auth)
         }
         response.requireTfLSuccess()
         return json.parseToJsonElement(response.bodyAsText()).obj()["matches"].arr().mapNotNull {
@@ -94,6 +129,7 @@ class Transit(private val key: String = "") {
         }.distinctBy { it.id }.take(8)
     }
     suspend fun journey(from: String, to: String, walkingOnly:Boolean=false, depart:String=""): Estimate {
+        val auth=resolveMode()
         val response = client.get("https://api.tfl.gov.uk/Journey/JourneyResults/${from}/to/${to}") {
             parameter("mode",if(walkingOnly) "walking" else "tube,dlr,overground,elizabeth-line,bus,tram,walking")
             parameter("journeyPreference","LeastTime")
@@ -102,7 +138,7 @@ class Transit(private val key: String = "") {
                 parameter("time",depart.substring(11,16).replace(":",""))
                 parameter("timeIs","Departing")
             }
-            if(key.isNotBlank()) parameter("subscription-key",key)
+            authenticate(auth)
         }
         response.requireTfLSuccess()
         val journeys = json.parseToJsonElement(response.bodyAsText()).obj()["journeys"].arr()
@@ -114,8 +150,9 @@ class Transit(private val key: String = "") {
         })
     }
     suspend fun arrivals(stop:String):List<Arrival> {
+        val auth=resolveMode()
         val response=client.get("https://api.tfl.gov.uk/StopPoint/$stop/Arrivals") {
-            if(key.isNotBlank()) parameter("subscription-key",key)
+            authenticate(auth)
         }
         response.requireTfLSuccess()
         return json.parseToJsonElement(response.bodyAsText()).arr().map {

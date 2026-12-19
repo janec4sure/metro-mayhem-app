@@ -65,7 +65,7 @@ fun readCsv(input:String):List<CsvPoint> {
 
 @Composable expect fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit)
 
-@Composable fun CsvDialog(key:String,existingCount:Int,onDismiss:()->Unit,onImport:(List<Checkpoint>,Boolean)->Unit) {
+@Composable fun CsvDialog(key:String,existingCount:Int,auth:TflAuth=TflAuth.SUBSCRIPTION,onDismiss:()->Unit,onImport:(List<Checkpoint>,Boolean)->Unit) {
     var input by remember { mutableStateOf("name,station,points,bonus,service_minutes\n") }
     var preview by remember { mutableStateOf(emptyList<Checkpoint>()) }
     var fileLoaded by remember { mutableStateOf(false) }
@@ -74,7 +74,7 @@ fun readCsv(input:String):List<CsvPoint> {
     var replace by remember { mutableStateOf(true) }
     var confirmReplace by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
-    val api=remember(key) { Transit(key) }
+    val api=remember(key,auth) { Transit(key,auth) }
     AlertDialog(onDismissRequest=onDismiss,containerColor=androidx.compose.ui.graphics.Color(0xff192633),
         title={Text("Import checkpoints")},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {

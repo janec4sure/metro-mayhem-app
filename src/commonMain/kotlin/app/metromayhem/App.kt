@@ -69,22 +69,23 @@ private val shape=RoundedCornerShape(20.dp)
     var buffer by remember { mutableStateOf(saved?.buffer ?: 2) }
     var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
     var key by remember { mutableStateOf(saved?.key ?: "") }
+    var auth by remember { mutableStateOf(saved?.auth ?: TflAuth.SUBSCRIPTION) }
     fun exitSimulation() {
         val backup=simBackup ?: return
         points=backup.points;origin=backup.origin;deadline=backup.deadline
-        finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key
+        finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key;auth=backup.auth
         simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
     }
     var live by remember { mutableStateOf<LivePlan?>(null) }
-    val planner=remember(key) { LivePlanner(Transit(key),key.isNotBlank()) }
+    val planner=remember(key,auth) { LivePlanner(Transit(key,auth),key.isNotBlank()) }
     TrackLocation(tracking,{next ->
         if(locationMoved(origin,next)) origin=next
     },{tracking=false;message=it})
     LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,simBackup) {
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,simBackup) {
         val backup=simBackup
-        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key)
-        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key)
+        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth)
+        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth)
     }
     LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
         busy=true; message=""; results=emptyList(); live=null
@@ -413,7 +414,15 @@ private val shape=RoundedCornerShape(20.dp)
                         }
                         CardBox {
                             SectionHeading("settings","TfL connection",violet)
-                            Text(if(key.isBlank()) "Anonymous access" else "Subscription key configured",color=muted)
+                            Text(if(key.isBlank()) "Anonymous access" else "Key configured · ${auth.label}",color=muted)
+                            Text("Authentication method",color=ink,fontWeight=FontWeight.Bold)
+                            TflAuth.values().forEach { option ->
+                                Row(Modifier.fillMaxWidth().clickable { auth=option },verticalAlignment=Alignment.CenterVertically) {
+                                    RadioButton(selected=auth==option,onClick=null)
+                                    Text(option.label,color=if(auth==option) mint else muted)
+                                }
+                            }
+                            Text("Automatic tries the subscription parameter first and switches to app_key only if TfL rejects the key.",color=muted,fontSize=12.sp)
                             Action("Configure key",{dialog="key"})
                             Action("Check TfL connection",{dialog="checkTfl"})
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
@@ -436,7 +445,7 @@ private val shape=RoundedCornerShape(20.dp)
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
-                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key)
+                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth)
                     tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
                 })
             "complete" -> completing?.let { p ->
@@ -469,11 +478,11 @@ private val shape=RoundedCornerShape(20.dp)
             }
             "checkTfl" -> {
                 var result by remember { mutableStateOf("Checking TfL…") }
-                LaunchedEffect(key) {
+                LaunchedEffect(key,auth) {
                     result=try {
-                        withTimeout(15000) { Transit(key).checkConnection() }
+                        val used=withTimeout(15000) { Transit(key,auth).checkConnection() }
                         if(key.isBlank()) "Anonymous connection succeeded (50 requests/minute)."
-                        else "TfL accepted the request with your key. Check the portal for its subscribed quota."
+                        else "TfL accepted the request using ${used.label}. Check the portal for its subscribed quota."
                     } catch(e:TimeoutCancellationException) { "TfL check timed out." }
                     catch(e:CancellationException) { throw e }
                     catch(e:TransitHttpError) {
@@ -490,20 +499,20 @@ private val shape=RoundedCornerShape(20.dp)
             }
             "key" -> {
                 var draft by remember { mutableStateOf(key) }
-                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("TfL subscription key",color=ink)},
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("TfL API key",color=ink)},
                     text={OutlinedTextField(draft,{draft=it},label={Text("Optional key")},singleLine=true,
                         visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())},
                     confirmButton={TextButton(onClick={key=draft.trim();dialog=""}) {Text("Save",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
             }
             "settings" -> { LaunchedEffect(Unit) { tab=2;dialog="" } }
-            "finish" -> OriginDialog(title="Choose finish",onDismiss={dialog=""},onChoose={finish=it;dialog=""})
-            "csv" -> CsvDialog(key,points.size,onDismiss={dialog=""},onImport={ imported,replace ->
+            "finish" -> OriginDialog(title="Choose finish",key=key,auth=auth,onDismiss={dialog=""},onChoose={finish=it;dialog=""})
+            "csv" -> CsvDialog(key,points.size,auth,onDismiss={dialog=""},onImport={ imported,replace ->
                 points=if(replace) imported else (points+imported).take(16)
                 dialog=""
             })
-            "origin" -> OriginDialog(onDismiss={dialog=""},onChoose={origin=it;tracking=it.name=="Current location";dialog=""})
-            "edit" -> CheckpointDialog(editing,onDismiss={dialog=""},onSave={p ->
+            "origin" -> OriginDialog(key=key,auth=auth,onDismiss={dialog=""},onChoose={origin=it;tracking=it.name=="Current location";dialog=""})
+            "edit" -> CheckpointDialog(editing,key,auth,onDismiss={dialog=""},onSave={p ->
                 points=if(points.any { it.id==p.id }) points.map { if(it.id==p.id) p else it } else (points+p).take(16)
                 dialog=""
             },onDelete={id->points=points.filter { it.id!=id };dialog=""})
@@ -551,7 +560,7 @@ private val shape=RoundedCornerShape(20.dp)
                     dismissButton={TextButton(onClick={dialog=""}) { Text("Close",color=muted) }})
             }
             "help" -> selected?.let { r ->
-                TravelHelp(r.estimate,selectedFrom,r.checkpoint.station,key,
+                TravelHelp(r.estimate,selectedFrom,r.checkpoint.station,key,auth,
                     onPrefer={ estimate -> planner.prefer(selectedFrom,r.checkpoint.station,estimate);refresh++ },
                     onClose={dialog="route"})
             }
@@ -572,7 +581,7 @@ private val shape=RoundedCornerShape(20.dp)
 private fun checkpointStation(p:Checkpoint)=p.stationLabel.ifBlank { stationName(p.station) }
 private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
 
-@Composable private fun OriginDialog(title:String="Choose origin",onDismiss:()->Unit,onChoose:(Origin)->Unit) {
+@Composable private fun OriginDialog(title:String="Choose origin",key:String="",auth:TflAuth=TflAuth.SUBSCRIPTION,onDismiss:()->Unit,onChoose:(Origin)->Unit) {
     var error by remember { mutableStateOf("") }
     var coordinates by remember { mutableStateOf("") }
     val parts=coordinates.split(",").map { it.trim().toDoubleOrNull() }
@@ -588,14 +597,14 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
                 val id="${parts[0]},${parts[1]}"
                 onChoose(Origin(id,id))
             }) {Text("Use coordinates",color=lime)}
-            StationPicker(onChoose)
+            StationPicker(key,auth,onChoose)
         }},confirmButton={TextButton(onClick=onDismiss) {Text("Close",color=lime)}})
 }
-@Composable private fun StationPicker(onChoose:(Origin)->Unit) {
+@Composable private fun StationPicker(key:String,auth:TflAuth,onChoose:(Origin)->Unit) {
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf(emptyList<Origin>()) }
     var error by remember { mutableStateOf("") }
-    val api=remember { Transit() }
+    val api=remember(key,auth) { Transit(key,auth) }
     val scope=rememberCoroutineScope()
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(query,{query=it},label={Text("Search London stations")},singleLine=true)
@@ -612,7 +621,7 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
     }
 }
 
-@Composable private fun CheckpointDialog(existing:Checkpoint?,onDismiss:()->Unit,onSave:(Checkpoint)->Unit,onDelete:(String)->Unit) {
+@Composable private fun CheckpointDialog(existing:Checkpoint?,key:String,auth:TflAuth,onDismiss:()->Unit,onSave:(Checkpoint)->Unit,onDelete:(String)->Unit) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var pts by remember { mutableStateOf(existing?.points?.toString() ?: "30") }
     var bonus by remember { mutableStateOf(existing?.bonus?.toString() ?: "0") }
@@ -634,7 +643,7 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
             OutlinedTextField(bonus,{bonus=it.filter(Char::isDigit).take(4)},label={Text("Available bonus")},singleLine=true)
             OutlinedTextField(service,{service=it.filter(Char::isDigit).take(2)},label={Text("Task minutes")},singleLine=true)
             Action(if(station.isBlank()) "Choose station" else stationLabel.ifBlank { stationName(station) },{picking=!picking})
-            if(picking) StationPicker {station=it.id;stationLabel=it.name;picking=false}
+            if(picking) StationPicker(key,auth) {station=it.id;stationLabel=it.name;picking=false}
         }},
         confirmButton={TextButton(enabled=name.isNotBlank() && station.isNotBlank() && pts.toIntOrNull()!=null,onClick={
             onSave(Checkpoint(existing?.id ?: epochMillis().toString(),name.trim(),station,pts.toInt(),bonus.toIntOrNull() ?: 0,existing?.done ?: false,stationLabel,service.toIntOrNull() ?: 4))
