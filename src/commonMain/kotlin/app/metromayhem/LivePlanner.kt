@@ -92,6 +92,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val deadline:Long,val buffer:Int,val reserve:Int,val forced:String?,val depart:String,val budget:Int?)
     private data class Progress(val key:SearchKey,val edges:MutableSet<Pair<Int,Int>> = mutableSetOf())
     private var progress:Progress?=null
+    private var localEstimateCache:Pair<Pair<List<Checkpoint>,Int>,Array<IntArray>>?=null
     fun cooldownMillis()=gate.cooldownMillis()
     fun invalidate() { cache.clear();preferred.clear();progress=null }
     fun prefer(from:String,to:String,estimate:Estimate) { preferred[from to to]=epochMillis() to estimate }
@@ -221,10 +222,12 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val rewards=points.map { it.points+it.bonus }.toIntArray()
         val service=points.map { it.service }.toIntArray()
         val forced=points.indexOfFirst { it.id==forcedId }
-        val localCosts=withContext(Dispatchers.Default) {
+        val localKey=points to walkingSpeed
+        val localCosts=localEstimateCache?.takeIf { it.first==localKey }?.second ?: withContext(Dispatchers.Default) {
             val stations=points.map { it.station }
             val rail=LondonRailGraph.estimates(stations)
             val positions=points.map { StationDistances.position(it.station,it.stationLabel) }
+            val bus=LondonBusGraph.estimates(positions,walkingSpeed)
             Array(n) { i -> IntArray(n) { j ->
                 val a=positions[i]; val b=positions[j]
                 // Straight-line distance with a modest street detour factor guides discovery only.
@@ -233,9 +236,9 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     if(km<=3.0) kotlin.math.ceil(km*1.25/(walkingSpeed.coerceIn(20,90)/10.0)*60).toInt()
                     else UNREACHABLE
                 } else UNREACHABLE
-                minOf(rail[i][j],walk)
+                minOf(rail[i][j],walk,bus[i][j])
             } }
-        }
+        }.also { localEstimateCache=localKey to it }
         val edgeBudget=minOf(n*(n-1),48)
         while(attempted.size<edgeBudget) {
             val budget=availableMinutes()
