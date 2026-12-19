@@ -260,19 +260,35 @@ private val shape=RoundedCornerShape(20.dp)
                                     }
                                 }
                                 ExternalMapsButton(current.checkpoint)
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
-                                        colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
-                                        shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f)) {
-                                        Glyph("route",bg,19.dp);Spacer(Modifier.width(7.dp));Text("View route",fontWeight=FontWeight.Bold)
-                                    }
-                                    if(activeCommitment==null && simTime==null) Button(onClick={committing=current;dialog="commit"},
-                                        colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
-                                        shape=RoundedCornerShape(14.dp)) { Text("On my way") }
-                                    if(activeCommitment==null) Button(onClick={completing=current.checkpoint;dialog="complete"},
-                                        colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
-                                        shape=RoundedCornerShape(14.dp)) {
-                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text(if(simTime==null) "Record" else "Simulate")
+                                Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
+                                    colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
+                                    shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Glyph("route",bg,19.dp);Spacer(Modifier.width(7.dp))
+                                    Text("View route",fontWeight=FontWeight.Bold)
+                                }
+                                if(activeCommitment==null) {
+                                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                        val stack=maxWidth<290.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.2f
+                                        if(stack) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                            if(simTime==null) Button(onClick={committing=current;dialog="commit"},
+                                                modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) { Text("On my way") }
+                                            Button(onClick={completing=current.checkpoint;dialog="complete"},
+                                                modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
+                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) {
+                                                Text(if(simTime==null) "Record" else "Simulate")
+                                            }
+                                        } else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                            if(simTime==null) Button(onClick={committing=current;dialog="commit"},
+                                                modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp),
+                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) { Text("On my way") }
+                                            Button(onClick={completing=current.checkpoint;dialog="complete"},
+                                                modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp),
+                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) {
+                                                Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp))
+                                                Text(if(simTime==null) "Record" else "Simulate")
+                                            }
+                                        }
                                     }
                                 }
                             }
