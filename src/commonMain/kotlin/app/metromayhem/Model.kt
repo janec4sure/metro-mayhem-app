@@ -59,17 +59,35 @@ fun loadRace(): Saved? = try {
     },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str())
 } catch (_: Exception) { null }
 
-class TransitHttpError(val status:Int):Exception("TfL HTTP $status")
+class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryAfterMillis:Long=60000):Exception("TfL HTTP $status")
+
+// TfL can return 429 for an invalid app key. Inspect the response without retaining
+// or displaying its body, which may contain credential details.
+private suspend fun HttpResponse.requireTfLSuccess() {
+    if(status.value in 200..299) return
+    val body=bodyAsText().lowercase()
+    val rejected=status.value==401 || status.value==403 ||
+        ((body.contains("key") || body.contains("subscription")) &&
+            (body.contains("invalid") || body.contains("not valid") || body.contains("not found") || body.contains("rejected")))
+    val retrySeconds=headers["Retry-After"]?.toLongOrNull()?.coerceIn(1,3600) ?: 60L
+    throw TransitHttpError(status.value,rejected,retrySeconds*1000)
+}
 class NoJourney:Exception("TfL returned no journeys")
 
 class Transit(private val key: String = "") {
     private val client = HttpClient()
+    suspend fun checkConnection() {
+        val response=client.get("https://api.tfl.gov.uk/StopPoint/Meta/Modes") {
+            if(key.isNotBlank()) parameter("subscription-key",key)
+        }
+        response.requireTfLSuccess()
+    }
     suspend fun search(query: String): List<Origin> {
         val response = client.get("https://api.tfl.gov.uk/StopPoint/Search/${query}") {
             parameter("modes","tube,dlr,overground,elizabeth-line")
             if(key.isNotBlank()) parameter("subscription-key",key)
         }
-        check(response.status.value in 200..299)
+        response.requireTfLSuccess()
         return json.parseToJsonElement(response.bodyAsText()).obj()["matches"].arr().mapNotNull {
             val o=it.obj(); val id=o["id"].str(); val name=o["name"].str()
             if(id.isBlank() || name.isBlank()) null else Origin(id,name)
@@ -86,7 +104,7 @@ class Transit(private val key: String = "") {
             }
             if(key.isNotBlank()) parameter("subscription-key",key)
         }
-        if(response.status.value !in 200..299) throw TransitHttpError(response.status.value)
+        response.requireTfLSuccess()
         val journeys = json.parseToJsonElement(response.bodyAsText()).obj()["journeys"].arr()
         val j = journeys.map { it.obj() }.filter { it["duration"].num()>0 }.minByOrNull { it["duration"].num() } ?: throw NoJourney()
         return Estimate(j["duration"].num(),j["legs"].arr().map { val l=it.obj()
@@ -99,7 +117,7 @@ class Transit(private val key: String = "") {
         val response=client.get("https://api.tfl.gov.uk/StopPoint/$stop/Arrivals") {
             if(key.isNotBlank()) parameter("subscription-key",key)
         }
-        check(response.status.value in 200..299)
+        response.requireTfLSuccess()
         return json.parseToJsonElement(response.bodyAsText()).arr().map {
             val a=it.obj()
             Arrival(a["lineName"].str(),a["destinationName"].str(),a["platformName"].str(),a["timeToStation"].num())

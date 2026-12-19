@@ -278,6 +278,7 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                                 issues.forEach { (reason,count) ->
                                     Text("$count · ${when(reason) {
+                                        RouteIssue.KEY_REJECTED -> "TfL rejected the key · check Settings"
                                         RouteIssue.RATE_LIMIT -> "TfL rate limit"
                                         RouteIssue.NO_ROUTE -> "No scheduled journey"
                                         RouteIssue.TIMEOUT -> "Request timed out"
@@ -414,6 +415,7 @@ private val shape=RoundedCornerShape(20.dp)
                             SectionHeading("settings","TfL connection",violet)
                             Text(if(key.isBlank()) "Anonymous access" else "Subscription key configured",color=muted)
                             Action("Configure key",{dialog="key"})
+                            Action("Check TfL connection",{dialog="checkTfl"})
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
                         }
                         Text("Journey times come from TfL and may change. Follow event rules and station guidance.",color=muted,fontSize=13.sp)
@@ -464,6 +466,27 @@ private val shape=RoundedCornerShape(20.dp)
                         tracking=false;forced=null;origin=Origin(p.station,checkpointStation(p));dialog=""
                     }) {Text("Confirm done",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+            }
+            "checkTfl" -> {
+                var result by remember { mutableStateOf("Checking TfL…") }
+                LaunchedEffect(key) {
+                    result=try {
+                        withTimeout(15000) { Transit(key).checkConnection() }
+                        if(key.isBlank()) "Anonymous connection succeeded (50 requests/minute)."
+                        else "TfL accepted the request with your key. Check the portal for its subscribed quota."
+                    } catch(e:TimeoutCancellationException) { "TfL check timed out." }
+                    catch(e:CancellationException) { throw e }
+                    catch(e:TransitHttpError) {
+                        when {
+                            e.keyRejected -> "TfL rejected the key. Check the primary or secondary key and active subscription in the TfL portal."
+                            e.status==429 -> "TfL throttled the check. Try again after ${e.retryAfterMillis/1000}s."
+                            else -> "TfL returned HTTP ${e.status}."
+                        }
+                    } catch(_:Exception) { "Could not connect to TfL. Check your network." }
+                }
+                AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text("TfL connection",color=ink)},
+                    text={Text(result,color=muted)},
+                    confirmButton={TextButton(onClick={dialog=""}) {Text("Close",color=lime)}})
             }
             "key" -> {
                 var draft by remember { mutableStateOf(key) }

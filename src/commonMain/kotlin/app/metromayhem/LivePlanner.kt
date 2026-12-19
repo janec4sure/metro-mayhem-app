@@ -11,7 +11,7 @@ private class RateGate(private val limit: Int) {
     private val mutex=Mutex()
     private val sent=mutableListOf<Long>()
     private var blockedUntil=0L
-    suspend fun backOff() { mutex.withLock { blockedUntil=epochMillis()+60_000 } }
+    suspend fun backOff(duration:Long) { mutex.withLock { blockedUntil=maxOf(blockedUntil,epochMillis()+duration) } }
     fun cooldownMillis():Long=(blockedUntil-epochMillis()).coerceAtLeast(0)
     suspend fun acquire():Boolean {
         while(true) {
@@ -28,11 +28,11 @@ private class RateGate(private val limit: Int) {
         }
     }
 }
-enum class RouteIssue { RATE_LIMIT, NO_ROUTE, TIMEOUT, NETWORK, INVALID, SERVER }
+enum class RouteIssue { KEY_REJECTED, RATE_LIMIT, NO_ROUTE, TIMEOUT, NETWORK, INVALID, SERVER }
 fun issueFor(e:Exception):RouteIssue=when(e) {
     is TimeoutCancellationException -> RouteIssue.TIMEOUT
     is NoJourney -> RouteIssue.NO_ROUTE
-    is TransitHttpError -> when(e.status) {
+    is TransitHttpError -> if(e.keyRejected) RouteIssue.KEY_REJECTED else when(e.status) {
         429 -> RouteIssue.RATE_LIMIT
         300,400,404 -> RouteIssue.INVALID
         else -> RouteIssue.SERVER
@@ -92,7 +92,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             } catch(e:TimeoutCancellationException) { onIssue(RouteIssue.TIMEOUT);null }
             catch(e:CancellationException) { throw e }
             catch(e:Exception) {
-                if(e is TransitHttpError && e.status==429) gate.backOff()
+                if(e is TransitHttpError && e.status==429 && !e.keyRejected) gate.backOff(e.retryAfterMillis)
                 onIssue(issueFor(e));null
             }
         }
@@ -134,7 +134,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 if(e==null) failed++ else { first[i]=e;travel[n][i]=e.minutes }
             }
             update()
-            if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
+            if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
         }
         if(end!=null && finish!=null) {
             val sources=points.map { it.station }+origin.id
@@ -146,7 +146,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     if(e==null) failed++ else end[i]=e.minutes
                 }
                 update()
-                if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
+                if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
             }
         }
         update()
@@ -186,7 +186,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 lastStart=epochMillis()
             }
             update()
-            if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
+            if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
         }
         // Check the next few planned legs at their expected departure times.
         // A slower forecast raises the snapshot cost and triggers a new search.
@@ -204,7 +204,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 catch(e:TimeoutCancellationException) { record(RouteIssue.TIMEOUT);null }
                 catch(e:CancellationException) { throw e }
                 catch(e:Exception) {
-                    if(e is TransitHttpError && e.status==429) gate.backOff()
+                    if(e is TransitHttpError && e.status==429 && !e.keyRejected) gate.backOff(e.retryAfterMillis)
                     record(issueFor(e));null
                 }
             }
