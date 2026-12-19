@@ -80,6 +80,7 @@ private val shape=RoundedCornerShape(20.dp)
     var live by remember { mutableStateOf<LivePlan?>(null) }
     var planContext by remember { mutableStateOf<List<Any?>?>(null) }
     var retainedPlan by remember { mutableStateOf(false) }
+    var retryAt by remember { mutableStateOf(0L) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
     TrackLocation(tracking,{next ->
@@ -132,8 +133,12 @@ private val shape=RoundedCornerShape(20.dp)
     }
     LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy && simTime==null) refresh++ } }
     LaunchedEffect(live,busy,planner) {
+        retryAt=0L
         if(!busy && live?.issues?.containsKey(RouteIssue.RATE_LIMIT)==true) {
-            delay(planner.cooldownMillis()+1000)
+            val wait=planner.cooldownMillis()+1000
+            retryAt=epochMillis()+wait
+            delay(wait)
+            retryAt=0L
             refresh++
         }
     }
@@ -246,6 +251,18 @@ private val shape=RoundedCornerShape(20.dp)
                             }
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
+                        }
+                        if(retryAt>0L) {
+                            val remaining=((retryAt-now+999)/1000).coerceAtLeast(0)
+                            Row(Modifier.fillMaxWidth().background(gold.copy(alpha=.12f),shape).padding(14.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Glyph("clock",gold,22.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Route checks paused",color=gold,fontWeight=FontWeight.Bold,fontSize=14.sp)
+                                    Text("Automatically retrying in ${remaining/60}:${(remaining%60).toString().padStart(2,'0')}",
+                                        color=ink,fontSize=14.sp)
+                                }
+                            }
                         }
                         if(feasible.size>1) CardBox {
                             Label("AFTER NEXT",mint)
