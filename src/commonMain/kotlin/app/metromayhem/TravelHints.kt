@@ -56,10 +56,9 @@ suspend fun viaWalk(api:Transit,from:String,to:String,link:WalkLink):Estimate {
 }
 
 @Composable fun TravelHelp(
-    route:Estimate,from:String,to:String,key:String,auth:TflAuth=TflAuth.SUBSCRIPTION,
+    route:Estimate,from:String,to:String,api:Transit,
     onPrefer:(Estimate)->Unit,onClose:()->Unit
 ) {
-    val api=remember(key,auth) { Transit(key,auth) }
     val scope=rememberCoroutineScope()
     var link by remember { mutableStateOf<WalkLink?>(null) }
     var allLinks by remember { mutableStateOf(false) }
