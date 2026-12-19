@@ -229,67 +229,40 @@ private val shape=RoundedCornerShape(20.dp)
                             }
                         }
                         if(current!=null) {
+                            val area=remember(current.checkpoint,planningOrigin) {
+                                val from=StationDistances.position(planningOrigin.id,planningOrigin.name)
+                                val km=from?.let { StationDistances.kilometres(it,current.checkpoint.station) }
+                                listOfNotNull(km?.let { formatDistance(it) },CheckpointAreas.describe(current.checkpoint)).joinToString(" · ")
+                            }
                             Column(Modifier.fillMaxWidth().background(Color(0xff19352f),shape)
-                                .border(1.dp,mint.copy(alpha=.65f),shape).padding(16.dp),
-                                verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Box(Modifier.size(30.dp).background(mint,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
-                                        Glyph("target",bg,19.dp)
+                                .border(1.dp,mint.copy(alpha=.65f),shape).padding(12.dp),
+                                verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                                Label(if(activeCommitment!=null) "NEXT AFTER COMMITTED STOP" else "NEXT CHECKPOINT",mint)
+                                Text(current.checkpoint.name,fontSize=22.sp,lineHeight=25.sp,
+                                    fontWeight=FontWeight.ExtraBold,color=ink)
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    Glyph("pin",mint,15.dp)
+                                    Text(area,color=muted,fontSize=12.sp,maxLines=2,
+                                        overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                Text("${current.estimate.minutes}m travel · ${current.checkpoint.service}m task · ${current.checkpoint.points+current.checkpoint.bonus} pts",
+                                    color=sky,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                                Text(transportSummary(current.estimate),color=muted,fontSize=12.sp)
+                                if(current.estimate.legs.any { it.disrupted })
+                                    Text("Route disruption",color=coral,fontWeight=FontWeight.Bold,fontSize=12.sp)
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
+                                        colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
+                                        shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f),
+                                        contentPadding=PaddingValues(horizontal=10.dp,vertical=6.dp)) {
+                                        Text("View route",fontWeight=FontWeight.Bold,fontSize=14.sp)
                                     }
-                                    Spacer(Modifier.width(9.dp))
-                                    Label(if(activeCommitment!=null) "NEXT AFTER COMMITTED STOP" else "NEXT CHECKPOINT",mint)
-                                }
-                                Text(current.checkpoint.name,fontSize=27.sp,lineHeight=31.sp,fontWeight=FontWeight.ExtraBold,color=ink)
-                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    Glyph("pin",mint,17.dp)
-                                    Text(checkpointStation(current.checkpoint),color=muted,fontSize=14.sp)
-                                }
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    MiniStat("clock","${current.estimate.minutes}m","Travel",sky,Modifier.weight(1f))
-                                    MiniStat("score","${current.checkpoint.points}","Base pts",gold,Modifier.weight(.85f))
-                                    MiniStat("task","${current.checkpoint.service}m","Task",violet,Modifier.weight(.8f))
-                                }
-                                if(current.checkpoint.bonus>0) Text("+${current.checkpoint.bonus} bonus available",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold)
-                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    current.estimate.legs.map { it.mode }.distinct().forEach { ModeChip(it) }
-                                }
-                                if(current.estimate.legs.any { it.disrupted }) {
-                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                        Glyph("warning",coral,18.dp)
-                                        Text("Route disruption",color=coral,fontWeight=FontWeight.Bold,fontSize=13.sp)
-                                    }
-                                }
-                                ExternalMapsButton(current.checkpoint)
-                                Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
-                                    colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
-                                    shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()) {
-                                    Glyph("route",bg,19.dp);Spacer(Modifier.width(7.dp))
-                                    Text("View route",fontWeight=FontWeight.Bold)
-                                }
-                                if(activeCommitment==null) {
-                                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                        val stack=maxWidth<290.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.2f
-                                        if(stack) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                            if(simTime==null) Button(onClick={committing=current;dialog="commit"},
-                                                modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
-                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) { Text("On my way") }
-                                            Button(onClick={completing=current.checkpoint;dialog="complete"},
-                                                modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),
-                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) {
-                                                Text(if(simTime==null) "Record" else "Simulate")
-                                            }
-                                        } else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                            if(simTime==null) Button(onClick={committing=current;dialog="commit"},
-                                                modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp),
-                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) { Text("On my way") }
-                                            Button(onClick={completing=current.checkpoint;dialog="complete"},
-                                                modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp),
-                                                colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink)) {
-                                                Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp))
-                                                Text(if(simTime==null) "Record" else "Simulate")
-                                            }
-                                        }
-                                    }
+                                    HomeStopMenu(current,
+                                        canCommit=activeCommitment==null && simTime==null,
+                                        canRecord=activeCommitment==null,
+                                        onCommit={committing=current;dialog="commit"},
+                                        onRecord={completing=current.checkpoint;dialog="complete"})
                                 }
                             }
                         } else CardBox {
@@ -321,36 +294,34 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                             }
                         }
-                        if(feasible.size>1) CardBox {
-                            Label("AFTER NEXT",mint)
-                            Text("Upcoming stops",color=ink,fontWeight=FontWeight.Bold,fontSize=18.sp)
-                            feasible.drop(1).forEachIndexed { index,r ->
-                                if(index>0) HorizontalDivider(color=raised)
-                                Row(verticalAlignment=Alignment.CenterVertically,
-                                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                    Box(Modifier.size(34.dp).background(mint.copy(alpha=.14f),RoundedCornerShape(10.dp)),
-                                        contentAlignment=Alignment.Center) {
+                        if(feasible.size>1) {
+                            var showAll by remember { mutableStateOf(false) }
+                            Column(Modifier.fillMaxWidth().background(panel,shape).padding(12.dp),
+                                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Text("Upcoming stops",color=mint,fontWeight=FontWeight.Bold,fontSize=15.sp)
+                                feasible.drop(1).take(if(showAll) Int.MAX_VALUE else 3).forEachIndexed { index,r ->
+                                    val area=remember(r.checkpoint) { CheckpointAreas.describe(r.checkpoint) }
+                                    if(index>0) HorizontalDivider(color=raised)
+                                    Row(Modifier.fillMaxWidth().clickable {
+                                        selected=r;selectedFrom=feasible[index].checkpoint.station;dialog="route"
+                                    }.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+                                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                         Text("${index+2}".padStart(2,'0'),color=mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
-                                    }
-                                    Column(Modifier.weight(1f)) {
-                                        Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=16.sp)
-                                        Text(checkpointStation(r.checkpoint),color=muted,fontSize=12.sp)
+                                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                            Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=15.sp,
+                                                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(area,color=muted,fontSize=12.sp,maxLines=1,
+                                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text("${r.estimate.minutes}m · ${transportSummary(r.estimate)} · ~${arrivalMinutes[index+1]}m to arrival",
+                                                color=sky,fontSize=12.sp,maxLines=2,
+                                                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }
+                                        if(r.estimate.legs.any { it.disrupted }) Glyph("warning",coral,16.dp)
                                     }
                                 }
-                                Text("${r.estimate.minutes} min travel · ${r.checkpoint.service} min task",
-                                    color=sky,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
-                                Text("Arrive in ~${arrivalMinutes[index+1]} min from now",color=muted,fontSize=12.sp)
-                                Row(Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    r.estimate.legs.map { it.mode }.distinct().forEach { ModeChip(it) }
+                                if(feasible.size>4) TextButton(onClick={showAll=!showAll},contentPadding=PaddingValues(0.dp)) {
+                                    Text(if(showAll) "Show fewer" else "Show all ${feasible.size-1} upcoming",color=lime,fontSize=12.sp)
                                 }
-                                if(r.estimate.legs.any { it.disrupted })
-                                    Text("Route disruption",color=coral,fontSize=12.sp)
-                                TextButton(onClick={
-                                    selected=r
-                                    selectedFrom=feasible[index].checkpoint.station
-                                    dialog="route"
-                                }) { Text("View leg",color=lime) }
                             }
                         }
                         if(retainedPlan) {
@@ -751,6 +722,43 @@ private val shape=RoundedCornerShape(20.dp)
     }
 }
 
+private fun formatDistance(km:Double):String =
+    if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
+    else "${kotlin.math.round(km*10).toInt()/10.0} km"
+
+private fun transportSummary(estimate:Estimate):String =
+    estimate.legs.map { it.mode }.distinct().joinToString(" + ") {
+        when(it.lowercase()) {
+            "walking" -> "Walk"
+            "dlr" -> "DLR"
+            "elizabeth-line" -> "Elizabeth"
+            else -> it.replaceFirstChar { c -> c.uppercase() }
+        }
+    }.ifBlank { "Travel" }
+
+@Composable private fun HomeStopMenu(
+    stop:Recommendation,canCommit:Boolean,canRecord:Boolean,onCommit:()->Unit,onRecord:()->Unit
+) {
+    var menu by remember { mutableStateOf(false) }
+    val uri=androidx.compose.ui.platform.LocalUriHandler.current
+    val p=stop.checkpoint
+    Box {
+        IconButton(onClick={menu=true},modifier=Modifier.size(44.dp).semantics { contentDescription="Checkpoint actions" }) {
+            Text("⋮",color=mint,fontSize=24.sp)
+        }
+        DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+            if(canCommit) DropdownMenuItem(text={Text("On my way")},onClick={menu=false;onCommit()})
+            if(canRecord) DropdownMenuItem(text={Text("Record completion")},onClick={menu=false;onRecord()})
+            DropdownMenuItem(text={Text("Open in Google Maps")},onClick={
+                menu=false
+                val pos=StationDistances.position(p.station,p.stationLabel)
+                val query=pos?.let { "${it.first},${it.second}" } ?: p.name+", London"
+                try { uri.openUri("https://www.google.com/maps/search/?api=1&query="+mapQueryEncode(query)) } catch (_:Exception) {}
+            })
+        }
+    }
+}
+
 @Composable private fun CompactCheckpointRow(
     point:Checkpoint, area:String, distance:Double?, onComplete:()->Unit, onEdit:()->Unit
 ) {
@@ -758,10 +766,7 @@ private val shape=RoundedCornerShape(20.dp)
     val uri=androidx.compose.ui.platform.LocalUriHandler.current
     val pos=StationDistances.position(point.station,point.stationLabel)
     val query=pos?.let { "${it.first},${it.second}" } ?: point.name+", London"
-    val distanceText=distance?.let { km ->
-        if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
-        else "${kotlin.math.round(km*10).toInt()/10.0} km"
-    }
+    val distanceText=distance?.let { formatDistance(it) }
     Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp,top=5.dp,bottom=5.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
