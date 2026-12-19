@@ -383,8 +383,17 @@ private val shape=RoundedCornerShape(20.dp)
                             if(points.size<16) Action("Add checkpoint",{editing=null;dialog="edit"},true)
                             Action("Import CSV",{dialog="csv"})
                         }
-                        Text("Up to 16 active checkpoints per plan.",color=muted,fontSize=12.sp)
-                        points.forEach { p ->
+                        val location=remember(origin.id) { StationDistances.coordinates(origin.id) }
+                        val distances=remember(location,points) {
+                            if(location==null) emptyMap() else points.associate { it.id to StationDistances.kilometres(location,it.station) }
+                        }
+                        val listed=remember(points,distances) {
+                            if(location==null) points else points.sortedBy { distances[it.id] ?: Double.POSITIVE_INFINITY }
+                        }
+                        Text(if(location==null) "Up to 16 active checkpoints per plan."
+                            else "Nearest first · straight-line distance from your last location",
+                            color=muted,fontSize=12.sp)
+                        listed.forEach { p ->
                             Row(Modifier.fillMaxWidth().background(panel,shape).padding(12.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.size(34.dp).background((if(p.done) mint else sky).copy(alpha=.14f),RoundedCornerShape(10.dp)),
@@ -395,6 +404,11 @@ private val shape=RoundedCornerShape(20.dp)
                                     Text(p.name,color=ink,fontSize=16.sp,fontWeight=FontWeight.Bold)
                                     Text(checkpointStation(p),color=muted,fontSize=12.sp,maxLines=1,
                                         overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    distances[p.id]?.let { km ->
+                                        val distance=if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
+                                            else "${kotlin.math.round(km*10).toInt()/10.0} km"
+                                        Text(distance,color=sky,fontSize=12.sp)
+                                    }
                                     PointBadge(p.points+p.bonus,p.done)
                                     ExternalMapsButton(p)
                                 }
