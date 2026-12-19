@@ -17,7 +17,7 @@ private val panel=Color(0xff192633)
 private val raised=Color(0xff213242)
 private val ink=Color(0xffedf4f4)
 private val muted=Color(0xffa5b7c5)
-private val lime=Color(0xffc4f36b)
+private val lime=Color(0xff6ce6ce)
 private val amber=Color(0xffffc16b)
 private val shape=RoundedCornerShape(20.dp)
 
@@ -94,86 +94,137 @@ private val shape=RoundedCornerShape(20.dp)
         Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(42.dp).background(lime,RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
-                    Text("M",color=bg,fontSize=23.sp,fontWeight=FontWeight.Black)
+                    Glyph("metro",bg,27.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Metro Mayhem",fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=ink)
                     Label("LONDON · RACE COMPANION")
                 }
-                TextButton(onClick={ dialog="settings" }) { Text("Race settings",color=lime,fontSize=12.sp) }
+                IconButton(onClick={ dialog="settings" }) { Glyph("settings",muted,24.dp,"Race settings") }
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp),
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 when(tab) {
                     0 -> {
-                        Row(Modifier.fillMaxWidth().background(raised,shape).padding(17.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Label("TIME LEFT",lime)
-                                Text(if(seconds<60) "${seconds}s" else "${seconds/3600}h ${(seconds%3600)/60}m",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
-                            }
-                            Column(horizontalAlignment=Alignment.End) {
-                                Label("SCORE")
-                                Text("$score pts",fontSize=23.sp,fontWeight=FontWeight.Bold,color=ink)
-                            }
+                        Row(Modifier.fillMaxWidth().background(raised,shape).padding(14.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            StatTile("clock",if(seconds<60) "${seconds}s" else "${seconds/3600}h ${(seconds%3600)/60}m",
+                                "Time left",sky,Modifier.weight(1f))
+                            Box(Modifier.width(1.dp).height(36.dp).background(muted.copy(alpha=.25f)))
+                            Spacer(Modifier.width(14.dp))
+                            StatTile("score","$score","Points",gold,Modifier.weight(.8f))
                         }
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Label("DEPARTING FROM")
-                                Text(origin.name,color=ink,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                                if(tracking) Text("GPS updates on",color=lime,fontSize=12.sp)
-                            }
-                            TextButton(onClick={dialog="origin"}) { Text("Change",color=lime) }
-                        }
-                        Row(Modifier.fillMaxWidth().background(panel,shape).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Label("FINISH")
-                                Text(finish?.name ?: "No finish set",color=if(finish==null) amber else ink,fontSize=16.sp)
-                                if(finish!=null) Text("${reserve} min safety reserve",color=muted,fontSize=12.sp)
-                            }
-                            TextButton(onClick={dialog="finish"}) {Text(if(finish==null) "Set finish" else "Change",color=lime)}
-                        }
-                        if(points == demo) Text("Example checkpoints · Replace these with your race list.",color=amber,fontSize=13.sp)
-                        if(busy && live!=null) Text("Provisional plan · checking ${live!!.checked}/${live!!.total} routes",color=amber,fontSize=12.sp)
-                        Label("NEXT CHECKPOINT",lime)
                         if(current!=null) {
-                            CardBox {
-                                Label("FIRST IN PLAN",lime)
-                                Text(current.checkpoint.name,fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=ink)
-                                Text(checkpointStation(current.checkpoint),color=muted,fontSize=15.sp)
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                                    Metric("${current.estimate.minutes} min","Journey")
-                                    Metric("${current.checkpoint.points} pts","Base points")
-                                    Metric("+${current.checkpoint.bonus}","Est. bonus")
+                            Column(Modifier.fillMaxWidth().background(Color(0xff19352f),shape)
+                                .border(1.dp,mint.copy(alpha=.65f),shape).padding(16.dp),
+                                verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Box(Modifier.size(30.dp).background(mint,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
+                                        Glyph("target",bg,19.dp)
+                                    }
+                                    Spacer(Modifier.width(9.dp))
+                                    Label("NEXT CHECKPOINT",mint)
                                 }
-                                HorizontalDivider(color=raised)
-                                Text("Task time · ${current.checkpoint.service} min",color=muted,fontSize=13.sp)
-                                if(current.estimate.legs.any { it.disrupted }) Text("TfL reports disruption on this route",color=amber,fontSize=14.sp)
-                                Text(current.estimate.legs.joinToString("  →  ") { it.mode.replaceFirstChar { c->c.uppercase() } },color=muted,fontSize=13.sp)
+                                Text(current.checkpoint.name,fontSize=27.sp,lineHeight=31.sp,fontWeight=FontWeight.ExtraBold,color=ink)
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    Glyph("pin",mint,17.dp)
+                                    Text(checkpointStation(current.checkpoint),color=muted,fontSize=14.sp)
+                                }
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    MiniStat("clock","${current.estimate.minutes}m","Travel",sky,Modifier.weight(1f))
+                                    MiniStat("score","${current.checkpoint.points}","Base pts",gold,Modifier.weight(.85f))
+                                    MiniStat("task","${current.checkpoint.service}m","Task",violet,Modifier.weight(.8f))
+                                }
+                                if(current.checkpoint.bonus>0) Text("+${current.checkpoint.bonus} bonus available",color=gold,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    current.estimate.legs.map { it.mode }.distinct().forEach { ModeChip(it) }
+                                }
+                                if(current.estimate.legs.any { it.disrupted }) {
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        Glyph("warning",coral,18.dp)
+                                        Text("Route disruption",color=coral,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                                    }
+                                }
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    Action("View route", { selected=current;selectedFrom=origin.id; dialog="route" },true)
-                                    Action("Done", { completing=current.checkpoint;dialog="complete" })
+                                    Button(onClick={selected=current;selectedFrom=origin.id;dialog="route"},
+                                        colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
+                                        shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f)) {
+                                        Glyph("route",bg,19.dp);Spacer(Modifier.width(7.dp));Text("View route",fontWeight=FontWeight.Bold)
+                                    }
+                                    Button(onClick={completing=current.checkpoint;dialog="complete"},
+                                        colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
+                                        shape=RoundedCornerShape(14.dp)) {
+                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text("Done")
+                                    }
                                 }
-                                Text("Plan maximises estimated points within the deadline using available travel estimates.",color=muted,fontSize=12.sp)
                             }
                         } else CardBox {
-                            Text(if(busy) "Finding live journeys…" else if(results.isNotEmpty()) "No journey fits the remaining time." else message.ifBlank { "Add a checkpoint to begin." },color=ink)
-                            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=lime)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Glyph(if(busy) "route" else "warning",if(busy) sky else gold,25.dp)
+                                Text(if(busy && live!=null) "Checking more connections…" else if(busy) "Finding live journeys…"
+                                    else message.ifBlank { "Add a checkpoint to begin." },color=ink)
+                            }
+                            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
                         }
-                        if(live!=null) {
+                        if(points == demo) {
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Glyph("warning",gold,17.dp)
+                                Text("Example race",color=gold,fontSize=13.sp,fontWeight=FontWeight.Bold)
+                                TextButton(onClick={tab=1}) {Text("Import checkpoints",color=mint,fontSize=13.sp)}
+                            }
+                        }
+                        if(busy && live!=null) {
+                            val l=live!!
+                            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Text("Provisional plan · ${l.checked}/${l.total} routes checked",color=gold,fontSize=12.sp)
+                                LinearProgressIndicator(progress={if(l.total==0) 1f else l.checked.toFloat()/l.total},
+                                    modifier=Modifier.fillMaxWidth(),color=gold)
+                            }
+                        }
+                        CardBox {
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Glyph("pin",sky,22.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Label("FROM",sky)
+                                    Text(origin.name,color=ink,fontWeight=FontWeight.SemiBold,fontSize=16.sp)
+                                }
+                                TextButton(onClick={dialog="origin"}) {Text(if(tracking) "GPS on" else "Change",color=mint)}
+                            }
+                            HorizontalDivider(color=raised)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Glyph("flag",if(finish==null) gold else mint,22.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Label("FINISH",if(finish==null) gold else mint)
+                                    Text(finish?.name ?: "Not set",color=if(finish==null) gold else ink,fontSize=16.sp)
+                                }
+                                TextButton(onClick={dialog="finish"}) {Text(if(finish==null) "Set" else "Change",color=mint)}
+                            }
+                        }
+                        if(live!=null && live!!.plan.order.isNotEmpty()) {
                             val l=live!!
                             CardBox {
-                                Label("PLAN SUMMARY",lime)
-                                Text("${l.plan.points} potential pts · ${l.plan.order.size} ${if(l.plan.order.size==1) "stop" else "stops"}",color=ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
-                                Text("${l.plan.minutes} min including tasks and buffers",color=muted,fontSize=13.sp)
+                                Label("PLAN SUMMARY",mint)
+                                Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    StatTile("score","${l.plan.points}","Potential pts",gold,Modifier.weight(1f))
+                                    StatTile("pin","${l.plan.order.size}","Stops",mint,Modifier.weight(.75f))
+                                }
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    Glyph("clock",sky,17.dp)
+                                    Text("${l.plan.minutes} min planned",color=sky,fontSize=14.sp,fontWeight=FontWeight.Bold)
+                                }
                                 if(l.forecastChecked>0) Text("${l.forecastChecked} onward legs checked at planned times",color=muted,fontSize=12.sp)
-                                Text("${((deadline-now)/60000-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=lime,fontSize=13.sp)
+                                Text("${((deadline-now)/60000-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=mint,fontSize=13.sp,fontWeight=FontWeight.Bold)
                                 if(busy) {
                                     LinearProgressIndicator(progress={ if(l.total==0) 1f else l.checked.toFloat()/l.total },color=lime,modifier=Modifier.fillMaxWidth())
                                     Text("Checking routes · ${l.checked}/${l.total}",color=muted,fontSize=12.sp)
                                 }
-                                if(finish!=null) Text("Finish: ${finish!!.name} · ${l.plan.finishMinutes ?: 0} min + ${reserve} min reserve",color=muted,fontSize=12.sp)
+                                if(finish!=null && l.plan.finishMinutes!=null) Row(verticalAlignment=Alignment.CenterVertically,
+                                    horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    Glyph("flag",mint,16.dp)
+                                    Text("${finish!!.name} · ${l.plan.finishMinutes}m + ${reserve}m reserve",color=muted,fontSize=12.sp)
+                                }
                             }
                         }
                         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -181,19 +232,24 @@ private val shape=RoundedCornerShape(20.dp)
                                 Label("PLANNED STOPS")
                                 Text(if(busy) "Updating…" else if(updated>0) "Updated ${((now-updated)/60000).coerceAtLeast(0)} min ago" else "No live update yet",color=muted,fontSize=12.sp)
                             }
-                            TextButton(onClick={forced=null;planner.invalidate();refresh++}) { Text("Disruption? Replan",color=lime) }
+                            TextButton(onClick={forced=null;planner.invalidate();refresh++}) {
+                                Glyph("route",mint,18.dp);Spacer(Modifier.width(5.dp));Text("Replan",color=mint)
+                            }
                         }
                         if(message.isNotBlank() && current!=null) Text(message,color=amber,fontSize=13.sp)
                         feasible.drop(1).forEachIndexed { index,r ->
                             CardBox {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Text("${index+2}".padStart(2,'0'),color=lime,fontWeight=FontWeight.Bold)
-                                    Spacer(Modifier.width(12.dp))
+                                    Box(Modifier.size(34.dp).background(mint.copy(alpha=.14f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center) {
+                                        Text("${index+2}".padStart(2,'0'),color=mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                                    }
+                                    Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(r.checkpoint.name,color=ink,fontWeight=FontWeight.Bold,fontSize=17.sp)
                                         Text(checkpointStation(r.checkpoint),color=muted,fontSize=13.sp)
                                     }
-                                    Text("${r.estimate.minutes}m",color=ink,fontWeight=FontWeight.Bold)
+                                    Glyph("clock",sky,16.dp);Spacer(Modifier.width(4.dp))
+                                    Text("${r.estimate.minutes}m",color=sky,fontWeight=FontWeight.Bold)
                                 }
                                 TextButton(onClick={selected=r
                                     selectedFrom=if(index==0) current!!.checkpoint.station else feasible[index].checkpoint.station
@@ -228,31 +284,39 @@ private val shape=RoundedCornerShape(20.dp)
                         Text("Powered by the Transport for London Journey Planner API",color=muted,fontSize=11.sp)
                     }
                     1 -> {
-                        Label("CHECKPOINT REGISTER",lime)
-                        Text("Your checkpoints",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
-                        Text("Enter the locations and points from your race briefing.",color=muted)
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            Glyph("list",mint,27.dp)
+                            Text("Checkpoints",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                        }
+                        Text("${points.count { it.done }}/${points.size} completed",color=mint,fontSize=14.sp,fontWeight=FontWeight.Bold)
+                        LinearProgressIndicator(progress={if(points.isEmpty()) 0f else points.count { it.done }.toFloat()/points.size},
+                            modifier=Modifier.fillMaxWidth(),color=mint)
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             if(points.size<16) Action("Add checkpoint",{editing=null;dialog="edit"},true)
                             Action("Import CSV",{dialog="csv"})
                         }
                         Text("Up to 16 active checkpoints per plan.",color=muted,fontSize=12.sp)
                         points.forEach { p ->
-                            CardBox {
-                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(p.name,color=ink,fontSize=18.sp,fontWeight=FontWeight.Bold)
-                                        Text(checkpointStation(p),color=muted,fontSize=14.sp)
-                                    }
-                                    Label(if(p.done) "DONE" else "${p.points+p.bonus} PTS",lime)
+                            Row(Modifier.fillMaxWidth().background(panel,shape).padding(12.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(34.dp).background((if(p.done) mint else sky).copy(alpha=.14f),RoundedCornerShape(10.dp)),
+                                    contentAlignment=Alignment.Center) {
+                                    Glyph(if(p.done) "check" else "pin",if(p.done) mint else sky,19.dp)
                                 }
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick={
-                                        if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
-                                        else { completing=p;dialog="complete" }
-                                    }) {
-                                        Text(if(p.done) "Undo" else "Mark done",color=lime)
-                                    }
-                                    TextButton(onClick={editing=p;dialog="edit"}) { Text("Edit",color=muted) }
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    Text(p.name,color=ink,fontSize=16.sp,fontWeight=FontWeight.Bold)
+                                    Text(checkpointStation(p),color=muted,fontSize=12.sp,maxLines=1,
+                                        overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    PointBadge(p.points+p.bonus,p.done)
+                                }
+                                IconButton(onClick={
+                                    if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
+                                    else {completing=p;dialog="complete"}
+                                },modifier=Modifier.size(40.dp)) {
+                                    Glyph(if(p.done) "route" else "check",mint,20.dp,if(p.done) "Undo completion" else "Mark done")
+                                }
+                                IconButton(onClick={editing=p;dialog="edit"},modifier=Modifier.size(40.dp)) {
+                                    Glyph("edit",muted,19.dp,"Edit checkpoint")
                                 }
                             }
                         }
@@ -261,7 +325,7 @@ private val shape=RoundedCornerShape(20.dp)
                         Label("RACE CONTROL",lime)
                         Text("Race settings",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
                         CardBox {
-                            Text("Time remaining",color=ink,fontWeight=FontWeight.Bold)
+                            SectionHeading("clock","Time remaining",sky)
                             Text("$mins minutes",color=lime,fontSize=22.sp)
                             Row { Action("− 15 min",{deadline-=900000}); Spacer(Modifier.width(8.dp)); Action("+ 15 min",{deadline+=900000}) }
                             Action("Start a 5-hour window",{deadline=epochMillis()+18000000})
@@ -271,18 +335,18 @@ private val shape=RoundedCornerShape(20.dp)
                             }) { Text("Set remaining time",color=lime) }
                         }
                         CardBox {
-                            Text("Starting point",color=ink,fontWeight=FontWeight.Bold)
+                            SectionHeading("pin","Starting point",sky)
                             if(tracking) TextButton(onClick={tracking=false}) { Text("Stop GPS updates",color=lime) }
                             Text(origin.name,color=muted)
                             Action("Change origin",{dialog="origin"})
                         }
                         CardBox {
-                            Text("Checkpoint data",color=ink,fontWeight=FontWeight.Bold)
+                            SectionHeading("list","Checkpoint data",mint)
                             Text("The initial checkpoints are examples. Replace them with your event's actual list.",color=muted)
                             Action("Load example checkpoints",{dialog="reset"})
                         }
                         CardBox {
-                            Text("Finish and safety",color=ink,fontWeight=FontWeight.Bold)
+                            SectionHeading("flag","Finish and safety",mint)
                             Text(finish?.name ?: "No required finish set",color=muted)
                             Action("Choose finish",{dialog="finish"})
                             if(finish!=null) TextButton(onClick={finish=null}) {Text("Clear finish",color=lime)}
@@ -292,7 +356,7 @@ private val shape=RoundedCornerShape(20.dp)
                             Row { Action("−",{reserve=(reserve-5).coerceAtLeast(0)}); Action("+",{reserve=(reserve+5).coerceAtMost(120)}) }
                         }
                         CardBox {
-                            Text("TfL subscription key",color=ink,fontWeight=FontWeight.Bold)
+                            SectionHeading("settings","TfL connection",violet)
                             Text(if(key.isBlank()) "Anonymous access" else "Subscription key configured",color=muted)
                             Action("Configure key",{dialog="key"})
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
@@ -305,8 +369,8 @@ private val shape=RoundedCornerShape(20.dp)
             Row(Modifier.fillMaxWidth().background(panel).padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
                 listOf("Race","Checkpoints","Settings").forEachIndexed { i,s ->
                     Column(Modifier.weight(1f).background(if(tab==i) raised else panel,RoundedCornerShape(14.dp)).clickable { tab=i }.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Text(listOf("◈","▤","⚙")[i],color=if(tab==i) lime else muted,fontSize=21.sp)
-                        Text(s,color=if(tab==i) lime else muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        Glyph(listOf("target","list","settings")[i],if(tab==i) mint else muted,23.dp)
+                        Text(s,color=if(tab==i) mint else muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
                     }
                 }
             }
@@ -350,13 +414,30 @@ private val shape=RoundedCornerShape(20.dp)
             "route" -> selected?.let { r ->
                 AlertDialog(onDismissRequest={dialog=""},containerColor=panel,title={Text(r.checkpoint.name,color=ink)},
                     text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Label("${r.estimate.minutes} MIN · ${r.checkpoint.points+r.checkpoint.bonus} PTS",lime)
+                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            StatTile("clock","${r.estimate.minutes}m","Travel",sky,Modifier.weight(1f))
+                            StatTile("score","${r.checkpoint.points+r.checkpoint.bonus}","Points",gold,Modifier.weight(1f))
+                        }
                         r.estimate.legs.forEachIndexed { i,l ->
-                            Text("${i+1}. ${l.mode} · ${l.minutes} min",color=ink,fontWeight=FontWeight.Bold)
-                            Text(l.instruction,color=muted)
-                            if(l.departure.length>=16 && l.arrival.length>=16)
-                                Text("${l.departure.substring(11,16)} → ${l.arrival.substring(11,16)}",color=lime,fontSize=12.sp)
-                            if(l.disrupted) Text("Disruption reported",color=amber,fontSize=12.sp)
+                            val c=modeColor(l.mode)
+                            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                                    Box(Modifier.size(34.dp).background(c.copy(alpha=.15f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center) {
+                                        Glyph(l.mode,c,20.dp)
+                                    }
+                                    if(i<r.estimate.legs.lastIndex) Box(Modifier.width(2.dp).height(48.dp).background(c.copy(alpha=.4f)))
+                                }
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    Text("${l.mode.replaceFirstChar { it.uppercase() }} · ${l.minutes} min",color=c,fontWeight=FontWeight.Bold)
+                                    Text(l.instruction,color=ink,fontSize=14.sp)
+                                    if(l.departure.length>=16 && l.arrival.length>=16)
+                                        Text("${l.departure.substring(11,16)} → ${l.arrival.substring(11,16)}",color=muted,fontSize=12.sp)
+                                    if(l.disrupted) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                        Glyph("warning",coral,15.dp)
+                                        Text("Disruption",color=coral,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                         TextButton(onClick={dialog="help"}) {Text("Travel options & shortcuts",color=lime)}
                         if(tightChanges(r.estimate.legs).isNotEmpty()) Text("Tight change · Check live departures in travel options.",color=amber,fontSize=12.sp)
