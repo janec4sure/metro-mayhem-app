@@ -505,6 +505,26 @@ private val shape=RoundedCornerShape(20.dp)
                         }
                     }
                     2 -> {
+                        var showDone by remember { mutableStateOf(false) }
+                        Label("CHECKPOINT MAP",lime)
+                        Text("Map",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=ink)
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Checkbox(showDone,{showDone=it})
+                            Text("Show completed checkpoints",color=muted)
+                        }
+                        val visible=points.filter { showDone || !it.done }
+                        val unmapped=visible.count { StationDistances.position(it.station,it.stationLabel)==null }
+                        CheckpointMap(visible,origin,Modifier.fillMaxWidth().height(510.dp))
+                        val mapUri=androidx.compose.ui.platform.LocalUriHandler.current
+                        TextButton(onClick={ try { mapUri.openUri("https://www.openstreetmap.org/copyright") } catch (_:Exception) {} }) {
+                            Text("OpenStreetMap attribution",color=lime)
+                        }
+                        Text("Circles show the configured checkpoint radius. The default is an estimate of 100 m.",
+                            color=muted,fontSize=12.sp)
+                        if(unmapped>0) Text("$unmapped checkpoint(s) have no known coordinates. Edit their location to show them on the map.",
+                            color=gold,fontSize=12.sp)
+                    }
+                    3 -> {
                         Label("RACE CONTROL",lime)
                         Text("Race settings",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
                         SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
@@ -563,9 +583,9 @@ private val shape=RoundedCornerShape(20.dp)
                 Spacer(Modifier.height(8.dp))
             }
             Row(Modifier.fillMaxWidth().background(panel).padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                listOf("Race","Checkpoints","Settings").forEachIndexed { i,s ->
+                listOf("Race","Checkpoints","Map","Settings").forEachIndexed { i,s ->
                     Column(Modifier.weight(1f).background(if(tab==i) raised else panel,RoundedCornerShape(14.dp)).selectableTab(tab==i) { tab=i }.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Glyph(listOf("target","list","settings")[i],if(tab==i) mint else muted,23.dp)
+                        Glyph(listOf("target","list","pin","settings")[i],if(tab==i) mint else muted,23.dp)
                         Text(s,color=if(tab==i) mint else muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
                     }
                 }
@@ -662,7 +682,7 @@ private val shape=RoundedCornerShape(20.dp)
                     confirmButton={TextButton(enabled=backupDraft.isBlank() || (draft.isNotBlank() && draft.trim()!=backupDraft.trim()),onClick={key=draft.trim();backupKey=backupDraft.trim();dialog=""}) {Text("Save",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
             }
-            "settings" -> { LaunchedEffect(Unit) { tab=2;dialog="" } }
+            "settings" -> { LaunchedEffect(Unit) { tab=3;dialog="" } }
             "finish" -> OriginDialog(title="Choose finish",api=api,onDismiss={dialog=""},onChoose={finish=it;dialog=""})
             "csv" -> CsvDialog(api,points.size,onDismiss={dialog=""},onImport={ imported,replace ->
                 points=if(replace) imported else (points+imported).take(16)
@@ -792,17 +812,19 @@ private fun stationName(id:String)=stations.find { it.id==id }?.name ?: id
             dismissButton={TextButton(onClick={confirmingDelete=false}) {Text("Cancel")}})
     }
     var service by remember { mutableStateOf(existing?.service?.toString() ?: "4") }
+    var radius by remember { mutableStateOf(existing?.radiusMetres?.toString() ?: "100") }
     AlertDialog(onDismissRequest=onDismiss,containerColor=panel,title={Text(if(existing==null) "Add checkpoint" else "Edit checkpoint",color=ink)},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name,{name=it},label={Text("Task name")},singleLine=true)
             OutlinedTextField(pts,{pts=it.filter(Char::isDigit).take(4)},label={Text("Base points")},singleLine=true)
             OutlinedTextField(bonus,{bonus=it.filter(Char::isDigit).take(4)},label={Text("Available bonus")},singleLine=true)
             OutlinedTextField(service,{service=it.filter(Char::isDigit).take(2)},label={Text("Task minutes")},singleLine=true)
+            OutlinedTextField(radius,{radius=it.filter(Char::isDigit).take(4)},label={Text("Map radius (metres)")},singleLine=true)
             Action(if(station.isBlank()) "Choose station" else stationLabel.ifBlank { stationName(station) },{picking=!picking})
             if(picking) StationPicker(api) {station=it.id;stationLabel=it.name;picking=false}
         }},
         confirmButton={TextButton(enabled=name.isNotBlank() && station.isNotBlank() && pts.toIntOrNull()!=null,onClick={
-            onSave(Checkpoint(existing?.id ?: epochMillis().toString(),name.trim(),station,pts.toInt(),bonus.toIntOrNull() ?: 0,existing?.done ?: false,stationLabel,service.toIntOrNull() ?: 4))
+            onSave(Checkpoint(existing?.id ?: epochMillis().toString(),name.trim(),station,pts.toInt(),bonus.toIntOrNull() ?: 0,existing?.done ?: false,stationLabel,service.toIntOrNull() ?: 4,(radius.toIntOrNull() ?: 100).coerceIn(10,5000)))
         }) {Text("Save",color=lime)}},
         dismissButton={Row {
             if(existing!=null) TextButton(onClick={confirmingDelete=true}) {Text("Delete",color=amber)}

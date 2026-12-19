@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-data class Checkpoint(val id: String, val name: String, val station: String, val points: Int, val bonus: Int = 0, val done: Boolean = false, val stationLabel: String = "", val service: Int = 4)
+data class Checkpoint(val id: String, val name: String, val station: String, val points: Int, val bonus: Int = 0, val done: Boolean = false, val stationLabel: String = "", val service: Int = 4, val radiusMetres:Int = 100)
 data class Leg(val mode: String, val instruction: String, val minutes: Int,
     val departure: String = "", val arrival: String = "", val stopId: String = "", val stopName: String = "", val disrupted:Boolean = false)
 data class Arrival(val line:String,val destination:String,val platform:String,val seconds:Int)
@@ -56,7 +56,7 @@ fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: O
         })
         if(finish!=null) put("finish",buildJsonObject { put("id",finish.id); put("name",finish.name) })
         put("points", JsonArray(points.map { p -> buildJsonObject {
-            put("id",p.id); put("name",p.name); put("station",p.station); put("points",p.points); put("bonus",p.bonus); put("done",p.done); put("stationLabel",p.stationLabel); put("service",p.service)
+            put("id",p.id); put("name",p.name); put("station",p.station); put("points",p.points); put("bonus",p.bonus); put("done",p.done); put("stationLabel",p.stationLabel); put("service",p.service); put("radiusMetres",p.radiusMetres)
         } }))
     }.toString())
 }
@@ -65,7 +65,7 @@ fun loadRace(): Saved? = try {
     val root = json.parseToJsonElement(readStore() ?: error("empty")).obj()
     val o = root["origin"].obj()
     Saved(root["points"].arr().map { val p = it.obj()
-        Checkpoint(p["id"].str(),p["name"].str(),p["station"].str(),p["points"].num(),p["bonus"].num(),p["done"].str()=="true",p["stationLabel"].str(),p["service"]?.num() ?: 4)
+        Checkpoint(p["id"].str(),p["name"].str(),p["station"].str(),p["points"].num(),p["bonus"].num(),p["done"].str()=="true",p["stationLabel"].str(),p["service"]?.num() ?: 4,(p["radiusMetres"]?.num() ?: 100).coerceIn(10,5000))
     },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str(),TflAuth.values().firstOrNull { it.name==root["auth"].str() } ?: TflAuth.SUBSCRIPTION,root["backupKey"].str(),root["commitment"]?.obj()?.let {
         val id=it["checkpointId"].str()
         val arrival=it["arrivalAt"].str().toLongOrNull()

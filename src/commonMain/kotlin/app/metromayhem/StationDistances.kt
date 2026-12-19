@@ -373,6 +373,11 @@ object StationDistances {
 
     fun hasStation(id:String):Boolean = id in stations
 
+    fun position(id:String,label:String=""):Pair<Double,Double>? {
+        val resolved=StationNames.resolve(id,label)
+        return coordinates(resolved) ?: stations[resolved]
+    }
+
     fun coordinates(id:String):Pair<Double,Double>? {
         val parts=id.split(",")
         if(parts.size!=2) return null
