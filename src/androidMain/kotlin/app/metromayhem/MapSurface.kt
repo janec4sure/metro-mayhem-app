@@ -21,7 +21,8 @@ import androidx.compose.ui.viewinterop.AndroidView
     },update={ view ->
         if(loaded.firstOrNull()!=html) {
             loaded.clear();loaded.add(html)
-            view.loadDataWithBaseURL(null,html,"text/html","UTF-8",null)
+            // A non-data base URL keeps CSS # fragments intact in Android WebView.
+            view.loadDataWithBaseURL("https://metro-mayhem.invalid/",html,"text/html","UTF-8",null)
         }
     },onRelease={ it.stopLoading();it.destroy() })
 }

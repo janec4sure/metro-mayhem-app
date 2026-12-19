@@ -38,14 +38,21 @@ private val MAP_HTML = """
 #controls{position:absolute;top:10px;right:10px;display:grid;gap:4px}
 #controls button{width:38px;height:38px;border:0;border-radius:6px;background:white;color:#16303b;font-size:22px;box-shadow:0 1px 4px #0005}
 #credit{position:absolute;right:0;bottom:0;background:#ffffffe8;padding:3px 5px;color:#263742;font-size:10px}
+#status{position:absolute;left:8px;bottom:22px;background:#fff;color:#263742;padding:6px 9px;border-radius:6px;display:none;font-size:12px}
+#status button{border:0;background:transparent;color:#007c71;font-weight:bold}
 #info{position:absolute;left:8px;right:8px;bottom:23px;padding:8px;background:white;color:#16303b;border-radius:6px;box-shadow:0 1px 5px #0005;display:none}
 </style></head><body><div id="map"><div id="tiles"></div><div id="overlay"></div>
 <div id="controls"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit checkpoints">⌖</button></div>
-<div id="info"></div><div id="credit">© OpenStreetMap contributors</div></div>
+<div id="info"></div><div id="status">Street map unavailable <button id="retry">Retry</button></div><div id="credit">© OpenStreetMap contributors</div></div>
 <script>
 const points=__POINTS__, here=__HERE__;
 const map=document.getElementById('map'), tiles=document.getElementById('tiles'), overlay=document.getElementById('overlay'), info=document.getElementById('info');
 let zoom=12, cx=0, cy=0, shown=new Map();
+const statusBox=document.getElementById('status');
+document.getElementById('retry').onclick=()=>{
+ for(const [key,img] of shown)if(img.dataset.failed==='1'){img.remove();shown.delete(key);}
+ statusBox.style.display='none';draw();
+};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function project(lat,lon,z){
  const size=256*Math.pow(2,z), s=Math.sin(clamp(lat,-85.0511,85.0511)*Math.PI/180);
@@ -71,7 +78,7 @@ function draw(){
    if(x<0||y<0||x>=count||y>=count)continue;
    const key=zoom+'/'+x+'/'+y;needed.add(key);
    let img=shown.get(key);
-   if(!img){img=document.createElement('img');img.className='tile';img.draggable=false;img.src='https://tile.openstreetmap.org/'+key+'.png';tiles.appendChild(img);shown.set(key,img);}
+   if(!img){img=document.createElement('img');img.className='tile';img.draggable=false;img.onerror=()=>{img.dataset.failed='1';statusBox.style.display='block';};img.src='https://tile.openstreetmap.org/'+key+'.png';tiles.appendChild(img);shown.set(key,img);}
    img.style.left=(x*256-left)+'px';img.style.top=(y*256-top)+'px';
  }
  for(const [key,img] of shown)if(!needed.has(key)){img.remove();shown.delete(key);}
