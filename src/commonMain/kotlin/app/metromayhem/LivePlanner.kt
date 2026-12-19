@@ -12,6 +12,7 @@ private class RateGate(private val limit: Int) {
     private val sent=mutableListOf<Long>()
     private var blockedUntil=0L
     suspend fun backOff() { mutex.withLock { blockedUntil=epochMillis()+60_000 } }
+    fun cooldownMillis():Long=(blockedUntil-epochMillis()).coerceAtLeast(0)
     suspend fun acquire():Boolean {
         while(true) {
             val wait=mutex.withLock {
@@ -51,6 +52,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     private val parallel=Semaphore(6)
     private val preferred=mutableMapOf<Pair<String,String>,Pair<Long,Estimate>>()
     private val cache=mutableMapOf<Triple<String,String,String>,Pair<Long,Estimate>>()
+    fun cooldownMillis()=gate.cooldownMillis()
     fun invalidate() { cache.clear();preferred.clear() }
     fun prefer(from:String,to:String,estimate:Estimate) { preferred[from to to]=epochMillis() to estimate }
     private suspend fun route(from:String,to:String, fresh:Boolean, depart:String="", onIssue:(RouteIssue)->Unit={}):Estimate? {
@@ -59,7 +61,9 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         if(depart.isBlank()) preferred[k]?.let { if(epochMillis()-it.first<120_000) return it.second }
         val cacheKey=Triple(from,to,depart)
         val hit=cache[cacheKey]
-        if(!fresh && hit!=null && epochMillis()-hit.first<240_000) return hit.second
+        // Retry only missing or expired estimates. Origin journeys have a shorter TTL.
+        val ttl=if(fresh) 60_000L else 600_000L
+        if(hit!=null && epochMillis()-hit.first<ttl) return hit.second
         return parallel.withPermit {
             if(!gate.acquire()) { onIssue(RouteIssue.RATE_LIMIT);return@withPermit null }
             try {

@@ -43,13 +43,15 @@ transitions can make a local time ambiguous or nonexistent.
 The unavailable-estimates panel separates rate limits, missing journeys, invalid
 requests, timeouts, network errors and TfL service errors. Overnight service
 gaps can cause missing journeys. A rate limit pauses further requests and leaves
-a partial plan. Retry with Replan after a minute or configure a TfL key.
+a partial plan. Planning automatically retries after the cooldown, reusing
+successful estimates for up to ten minutes. Origin estimates expire after one
+minute. Replan also reuses valid estimates and respects the cooldown.
 
 ### Planning and limitations
 
 The planner maximises base points plus entered bonuses subject to the remaining time, task durations, per-journey buffers and an optional finish reserve. Subset dynamic programming finds the best sequence for the available directed travel-time snapshot. It retains the earliest arrival for each visited subset and last checkpoint. Missing edges are treated as unavailable. Routes are checked progressively, so early plans are provisional.
 
-TfL estimates are refreshed as the plan is built. Inter-station estimates are cached for up to four minutes, and the next three onward legs are checked at predicted departure times after the snapshot is built. Slower forecasts trigger another search. Future services, disruptions, walking and task duration remain uncertain. This is a practical estimate, not a guarantee of an optimal time-dependent route. Replan after a disruption or changed bonus. GPS updates are foreground only and require permission.
+TfL estimates are refreshed as the plan is built. Inter-station estimates are cached for up to ten minutes, and the next three onward legs are checked at predicted departure times after the snapshot is built. Slower forecasts trigger another search. Future services, disruptions, walking and task duration remain uncertain. This is a practical estimate, not a guarantee of an optimal time-dependent route. Replan after a disruption or changed bonus. GPS updates are foreground only and require permission.
 
 Anonymous TfL access is limited. The app throttles requests and progressively fills the matrix. A full 16-stop snapshot can take several minutes on anonymous access. An optional TfL subscription key in Settings permits faster requests. The key is stored in local app preferences and sent to TfL; use a suitably scoped key. Obtain one from the [TfL API portal](https://api-portal.tfl.gov.uk/products).
 

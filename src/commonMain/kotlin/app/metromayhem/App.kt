@@ -105,6 +105,12 @@ private val shape=RoundedCornerShape(20.dp)
         finally { busy=false }
     }
     LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy && simTime==null) refresh++ } }
+    LaunchedEffect(live,busy,planner) {
+        if(!busy && live?.issues?.containsKey(RouteIssue.RATE_LIMIT)==true) {
+            delay(planner.cooldownMillis()+1000)
+            refresh++
+        }
+    }
     val mins=simTime?.let { simRemaining.toLong() } ?: ((deadline-now+59999)/60000).coerceAtLeast(0)
     val seconds=simTime?.let { simRemaining*60L } ?: ((deadline-now)/1000).coerceAtLeast(0)
     val score=points.filter { it.done }.sumOf { it.points+it.bonus }
@@ -251,7 +257,7 @@ private val shape=RoundedCornerShape(20.dp)
                                 Label("PLANNED STOPS")
                                 Text(if(busy) "Updating…" else if(updated>0) "Updated ${((now-updated)/60000).coerceAtLeast(0)} min ago" else "No live update yet",color=muted,fontSize=12.sp)
                             }
-                            TextButton(onClick={forced=null;planner.invalidate();refresh++}) {
+                            TextButton(onClick={forced=null;refresh++}) {
                                 Glyph("route",mint,18.dp);Spacer(Modifier.width(5.dp));Text("Replan",color=mint)
                             }
                         }
