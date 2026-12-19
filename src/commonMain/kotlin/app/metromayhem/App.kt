@@ -488,15 +488,24 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                     2 -> {
                         var showDone by remember { mutableStateOf(false) }
+                        var showPlan by remember { mutableStateOf(true) }
                         Label("CHECKPOINT MAP",lime)
                         Text("Map",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=ink)
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Checkbox(showDone,{showDone=it})
                             Text("Show completed checkpoints",color=muted)
                         }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Checkbox(showPlan,{showPlan=it})
+                            Text("Show proposed route",color=muted)
+                        }
                         val visible=points.filter { showDone || !it.done }
                         val unmapped=visible.count { StationDistances.position(it.station,it.stationLabel)==null }
-                        CheckpointMap(visible,origin,Modifier.fillMaxWidth().height(510.dp))
+                        CheckpointMap(visible,origin,Modifier.fillMaxWidth().height(510.dp),
+                            feasible,planningOrigin,arrivalMinutes,showPlan)
+                        if(showPlan) Text(if(feasible.isEmpty()) "No proposed route yet."
+                            else "Numbered stops follow the plan. Dashed lines are approximate connections, not journey paths. Tap a stop for details.",
+                            color=muted,fontSize=12.sp)
                         val mapUri=androidx.compose.ui.platform.LocalUriHandler.current
                         TextButton(onClick={ try { mapUri.openUri("https://www.openstreetmap.org/copyright") } catch (_:Exception) {} }) {
                             Text("OpenStreetMap attribution",color=lime)

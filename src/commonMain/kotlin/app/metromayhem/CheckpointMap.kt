@@ -13,6 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -42,10 +45,19 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     return Offset((minX+maxX)/2,(minY+maxY)/2) to floor(log2(scale.toDouble().coerceAtLeast(1.0))).toInt().coerceIn(2,17)
 }
 
-@Composable fun CheckpointMap(points:List<Checkpoint>,origin:Origin,modifier:Modifier) {
+@Composable fun CheckpointMap(
+    points:List<Checkpoint>,origin:Origin,modifier:Modifier,
+    proposed:List<Recommendation> = emptyList(), planOrigin:Origin=origin,
+    arrivalMinutes:List<Int> = emptyList(), showPlan:Boolean=true
+) {
     val markers=remember(points) { points.mapNotNull { p ->
         StationDistances.position(p.station,p.stationLabel)?.let { MapPoint(p,it.first,it.second) }
     } }
+    val planned=remember(proposed) { proposed.map { r ->
+        StationDistances.position(r.checkpoint.station,r.checkpoint.stationLabel)
+    } }
+    val planStart=remember(planOrigin) { StationDistances.position(planOrigin.id,planOrigin.name) }
+    val density=LocalDensity.current
     val here=remember(origin) { StationDistances.position(origin.id,origin.name) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var centre by remember { mutableStateOf(project(51.5074,-0.1278)) }
@@ -55,10 +67,13 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     val images=remember { mutableStateMapOf<TileKey,ImageBitmap>() }
     val failures=remember { mutableStateMapOf<TileKey,Boolean>() }
     fun fit() {
-        val (c,z)=fitMap(markers,here,size)
+        val extra=if(showPlan) proposed.mapNotNull { r ->
+            StationDistances.position(r.checkpoint.station,r.checkpoint.stationLabel)?.let { MapPoint(r.checkpoint,it.first,it.second) }
+        } else emptyList()
+        val (c,z)=fitMap(markers+extra,if(showPlan) planStart ?: here else here,size)
         centre=c;zoom=z
     }
-    LaunchedEffect(markers,here,size) {
+    LaunchedEffect(markers,here,planned,planStart,showPlan,size) {
         if(size.width>0 && size.height>0) fit()
     }
     val scale=2.0.pow(zoom).toFloat()
@@ -108,9 +123,12 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                 else if(accumulated<.625f) { zoom=(zoom-1).coerceAtLeast(2);accumulated=1f }
             }
         }
-        .pointerInput(markers,zoom,centre,size) {
+        .pointerInput(markers,proposed,showPlan,zoom,centre,size) {
             detectTapGestures { tap ->
-                val nearest=markers.minByOrNull { (screen(it.lat,it.lon)-tap).getDistance() }
+                val candidates=if(showPlan) markers+proposed.mapNotNull { r ->
+                    StationDistances.position(r.checkpoint.station,r.checkpoint.stationLabel)?.let { MapPoint(r.checkpoint,it.first,it.second) }
+                } else markers
+                val nearest=candidates.minByOrNull { (screen(it.lat,it.lon)-tap).getDistance() }
                 selected=nearest?.takeIf { (screen(it.lat,it.lon)-tap).getDistance()<36.dp.toPx() }?.point?.id
             }
         }) {
@@ -121,6 +139,16 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                 if(image!=null) drawImage(image,dstOffset=at,dstSize=IntSize(256,256))
                 else drawRect(Color(0xffcbd7dd),Offset(tile.left,tile.top),
                     androidx.compose.ui.geometry.Size(256f,256f),style=Stroke(1f))
+            }
+            if(showPlan) {
+                var previous=planStart
+                for(next in planned) {
+                    if(previous!=null && next!=null) drawLine(
+                        Color(0xff1769bd),screen(previous.first,previous.second),screen(next.first,next.second),
+                        strokeWidth=3.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(),6.dp.toPx()))
+                    )
+                    previous=next
+                }
             }
             for(m in markers) {
                 val pos=screen(m.lat,m.lon)
@@ -138,6 +166,18 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                 drawCircle(Color(0xff2166e8),6.dp.toPx(),pos)
             }
         }
+        if(showPlan) planned.forEachIndexed { index,coord ->
+            if(coord!=null) {
+                val pos=screen(coord.first,coord.second)
+                val diameter=26.dp
+                val half=with(density) { diameter.toPx()/2 }
+                Box(Modifier.offset { IntOffset((pos.x-half).roundToInt(),(pos.y-half).roundToInt()) }
+                    .size(diameter).background(if(index==0) Color(0xff005d53) else Color(0xff1769bd),RoundedCornerShape(50)),
+                    contentAlignment=Alignment.Center) {
+                    Text("${index+1}",color=Color.White,fontWeight=FontWeight.Bold,fontSize=12.sp)
+                }
+            }
+        }
         Column(Modifier.align(Alignment.TopEnd).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             for((label,action) in listOf<Pair<String,()->Unit>>(
                 "+" to { zoom=(zoom+1).coerceAtMost(19) },
@@ -148,10 +188,23 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                     colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff16303b))) { Text(label) }
             }
         }
-        val chosen=markers.find { it.point.id==selected }
-        if(chosen!=null) Text(chosen.point.name+" · "+chosen.point.radiusMetres+" m radius",
-            Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.White,RoundedCornerShape(6.dp)).padding(8.dp),
-            color=Color(0xff16303b),fontSize=12.sp)
+        val chosen=markers.find { it.point.id==selected }?.point
+            ?: if(showPlan) proposed.find { it.checkpoint.id==selected }?.checkpoint else null
+        val stopIndex=if(showPlan) proposed.indexOfFirst { it.checkpoint.id==selected } else -1
+        if(chosen!=null) Column(Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=26.dp,end=8.dp)
+            .background(Color.White,RoundedCornerShape(8.dp)).padding(10.dp)) {
+            Text((if(stopIndex>=0) "${stopIndex+1}. " else "")+chosen.name,
+                color=Color(0xff16303b),fontSize=14.sp,fontWeight=FontWeight.Bold)
+            if(stopIndex>=0) {
+                val estimate=proposed[stopIndex].estimate
+                val modes=estimate.legs.map { it.mode }.distinct().joinToString(" + ") {
+                    if(it=="walking") "Walk" else it.replaceFirstChar { c -> c.uppercase() }
+                }
+                val arrival=arrivalMinutes.getOrNull(stopIndex)?.let { " · ~${it}m to arrival" }.orEmpty()
+                Text("${estimate.minutes}m · $modes$arrival",color=Color(0xff16303b),fontSize=12.sp)
+            }
+            Text("${chosen.radiusMetres} m radius",color=Color(0xff45606c),fontSize=11.sp)
+        }
         if(keys.isNotEmpty() && keys.all { failures[it]==true }) {
             Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.White,RoundedCornerShape(6.dp)),
                 verticalAlignment=Alignment.CenterVertically) {
