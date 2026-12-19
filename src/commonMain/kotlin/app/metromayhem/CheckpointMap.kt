@@ -29,7 +29,7 @@ expect fun decodeMapTile(bytes:ByteArray):ImageBitmap?
 
 private data class MapPoint(val point:Checkpoint,val lat:Double,val lon:Double)
 private data class TileKey(val z:Int,val x:Int,val y:Int)
-private data class TilePosition(val key:TileKey,val left:Float,val top:Float)
+private data class TilePosition(val key:TileKey,val left:Float,val top:Float,val size:Float)
 
 private fun project(lat:Double,lon:Double):Offset {
     val s=sin(lat.coerceIn(-85.0511,85.0511)*PI/180)
@@ -65,7 +65,7 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     val here=remember(origin) { StationDistances.position(origin.id,origin.name) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var centre by remember { mutableStateOf(project(51.5074,-0.1278)) }
-    var zoom by remember { mutableIntStateOf(12) }
+    var zoom by remember { mutableDoubleStateOf(12.0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val images=remember { mutableStateMapOf<TileKey,ImageBitmap>() }
@@ -75,7 +75,7 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
             StationDistances.position(r.checkpoint.station,r.checkpoint.stationLabel)?.let { MapPoint(r.checkpoint,it.first,it.second) }
         } else emptyList()
         val (c,z)=fitMap(markers+extra,if(showPlan) planStart ?: here else here,size)
-        centre=c;zoom=z
+        centre=c;zoom=z.toDouble()
     }
     // Keep the camera where the user left it as GPS fixes arrive.
     LaunchedEffect(markers,planned,showPlan,size) {
@@ -88,21 +88,25 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         val p=project(lat,lon)
         return Offset(p.x*scale-left,p.y*scale-top)
     }
-    val tiles=remember(zoom,left,top,size) {
+    val tileZoom=floor(zoom).toInt().coerceIn(2,19)
+    val tileSize=256f*2.0.pow(zoom-tileZoom).toFloat()
+    val tiles=remember(tileZoom,tileSize,left,top,size) {
         val result=mutableListOf<TilePosition>()
         if(size.width>0 && size.height>0) {
-            val count=1 shl zoom
-            for(x in floor(left/256).toInt()..floor((left+size.width)/256).toInt())
-                for(y in floor(top/256).toInt()..floor((top+size.height)/256).toInt()) {
+            val count=1 shl tileZoom
+            for(x in floor(left/tileSize).toInt()..floor((left+size.width)/tileSize).toInt())
+                for(y in floor(top/tileSize).toInt()..floor((top+size.height)/tileSize).toInt()) {
                     if(x in 0 until count && y in 0 until count)
-                        result.add(TilePosition(TileKey(zoom,x,y),x*256-left,y*256-top))
+                        result.add(TilePosition(TileKey(tileZoom,x,y),x*tileSize-left,y*tileSize-top,tileSize))
                 }
         }
         result
     }
     val keys=tiles.map { it.key }
     LaunchedEffect(keys) {
-        images.keys.toList().filter { it !in keys }.forEach { images.remove(it) }
+        // Retain nearby levels as temporary imagery while sharper tiles load.
+        if(images.size>180) images.keys.toList().filter { it !in keys }
+            .take(images.size-180).forEach { images.remove(it) }
         failures.keys.toList().filter { it !in keys }.forEach { failures.remove(it) }
     }
     for(key in keys) key(key,retry) {
@@ -118,14 +122,15 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     Box(modifier.clipToBounds().background(Color(0xffdce5e9))
         .onSizeChanged { size=it }
         .pointerInput(Unit) {
-            var accumulated=1f
-            detectTransformGestures { _,pan,gestureZoom,_ ->
-                val factor=2.0.pow(zoom).toFloat()
-                centre=Offset((centre.x-pan.x/factor).coerceIn(0f,256f),
-                    (centre.y-pan.y/factor).coerceIn(0f,256f))
-                accumulated*=gestureZoom
-                if(accumulated>1.6f) { zoom=(zoom+1).coerceAtMost(19);accumulated=1f }
-                else if(accumulated<.625f) { zoom=(zoom-1).coerceAtLeast(2);accumulated=1f }
+            detectTransformGestures { centroid,pan,gestureZoom,_ ->
+                val oldScale=2.0.pow(zoom).toFloat()
+                val newZoom=(zoom+log2(gestureZoom.toDouble())).coerceIn(2.0,19.0)
+                val newScale=2.0.pow(newZoom).toFloat()
+                val midpoint=Offset(size.width/2f,size.height/2f)
+                val anchor=centre+(centroid-midpoint)/oldScale
+                val next=anchor-(centroid+pan-midpoint)/newScale
+                centre=Offset(next.x.coerceIn(0f,256f),next.y.coerceIn(0f,256f))
+                zoom=newZoom
             }
         }
         .pointerInput(markers,proposed,showPlan,zoom,centre,size) {
@@ -140,10 +145,26 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         Canvas(Modifier.fillMaxSize()) {
             for(tile in tiles) {
                 val at=IntOffset(tile.left.roundToInt(),tile.top.roundToInt())
+                val dest=IntSize(((tile.left+tile.size).roundToInt()-at.x).coerceAtLeast(1),
+                    ((tile.top+tile.size).roundToInt()-at.y).coerceAtLeast(1))
                 val image=images[tile.key]
-                if(image!=null) drawImage(image,dstOffset=at,dstSize=IntSize(256,256))
-                else drawRect(Color(0xffcbd7dd),Offset(tile.left,tile.top),
-                    androidx.compose.ui.geometry.Size(256f,256f),style=Stroke(1f))
+                if(image!=null) drawImage(image,dstOffset=at,dstSize=dest)
+                else {
+                    var ancestor=tile.key
+                    var fallback:ImageBitmap?=null
+                    while(ancestor.z>2 && fallback==null) {
+                        ancestor=TileKey(ancestor.z-1,ancestor.x/2,ancestor.y/2)
+                        fallback=images[ancestor]
+                    }
+                    if(fallback!=null) {
+                        val subdivisions=1 shl (tile.key.z-ancestor.z)
+                        val w=(fallback.width/subdivisions).coerceAtLeast(1)
+                        val h=(fallback.height/subdivisions).coerceAtLeast(1)
+                        drawImage(fallback,srcOffset=IntOffset((tile.key.x%subdivisions)*w,(tile.key.y%subdivisions)*h),
+                            srcSize=IntSize(w,h),dstOffset=at,dstSize=dest)
+                    } else drawRect(Color(0xffcbd7dd),Offset(tile.left,tile.top),
+                        androidx.compose.ui.geometry.Size(tile.size,tile.size),style=Stroke(1f))
+                }
             }
             if(showPlan) {
                 val dash=PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(),6.dp.toPx()))
@@ -216,8 +237,8 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         }
         Column(Modifier.align(Alignment.TopEnd).padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             for((label,action) in listOf<Pair<String,()->Unit>>(
-                "+" to { zoom=(zoom+1).coerceAtMost(19) },
-                "−" to { zoom=(zoom-1).coerceAtLeast(2) },
+                "+" to { zoom=(zoom+1).coerceAtMost(19.0) },
+                "−" to { zoom=(zoom-1).coerceAtLeast(2.0) },
                 "Fit" to { fit() }
             )) {
                 Button(onClick=action,contentPadding=PaddingValues(4.dp),modifier=Modifier.size(42.dp),
