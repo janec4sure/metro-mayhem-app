@@ -247,19 +247,27 @@ private val shape=RoundedCornerShape(20.dp)
                                 }
                                 Text("${current.estimate.minutes}m travel · ${current.checkpoint.service}m task · ${current.checkpoint.points+current.checkpoint.bonus} pts",
                                     color=sky,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
-                                Text(transportSummary(current.estimate),color=muted,fontSize=12.sp)
+                                TransportIcons(current.estimate)
                                 if(current.estimate.legs.any { it.disrupted })
                                     Text("Route disruption",color=coral,fontWeight=FontWeight.Bold,fontSize=12.sp)
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                    Button(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
-                                        colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
+                                    val canCommit=activeCommitment==null && simTime==null
+                                    Button(onClick={
+                                        if(canCommit) { committing=current;dialog="commit" }
+                                        else { selected=current;selectedFrom=planningOrigin.id;dialog="route" }
+                                    },colors=ButtonDefaults.buttonColors(containerColor=mint,contentColor=bg),
                                         shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f),
-                                        contentPadding=PaddingValues(horizontal=10.dp,vertical=6.dp)) {
-                                        Text("View route",fontWeight=FontWeight.Bold,fontSize=14.sp)
+                                        contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp)) {
+                                        Glyph("route",bg,17.dp)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if(canCommit) "On my way" else "View route",fontWeight=FontWeight.Bold,fontSize=14.sp)
                                     }
-                                    HomeStopMenu(current,
-                                        canCommit=activeCommitment==null && simTime==null,
+                                    if(canCommit) TextButton(onClick={selected=current;selectedFrom=planningOrigin.id;dialog="route"},
+                                        contentPadding=PaddingValues(horizontal=8.dp)) {
+                                        Text("Route",color=mint,fontWeight=FontWeight.Bold)
+                                    }
+                                    HomeStopMenu(current,canCommit=false,
                                         canRecord=activeCommitment==null,
                                         onCommit={committing=current;dialog="commit"},
                                         onRecord={completing=current.checkpoint;dialog="complete"})
@@ -312,9 +320,10 @@ private val shape=RoundedCornerShape(20.dp)
                                                 maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                             Text(area,color=muted,fontSize=12.sp,maxLines=1,
                                                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Text("${r.estimate.minutes}m · ${transportSummary(r.estimate)} · ~${arrivalMinutes[index+1]}m to arrival",
+                                            Text("${r.estimate.minutes}m · ~${arrivalMinutes[index+1]}m to arrival",
                                                 color=sky,fontSize=12.sp,maxLines=2,
                                                 overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            TransportIcons(r.estimate)
                                         }
                                         if(r.estimate.legs.any { it.disrupted }) Glyph("warning",coral,16.dp)
                                     }
@@ -726,15 +735,25 @@ private fun formatDistance(km:Double):String =
     if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
     else "${kotlin.math.round(km*10).toInt()/10.0} km"
 
-private fun transportSummary(estimate:Estimate):String =
-    estimate.legs.map { it.mode }.distinct().joinToString(" + ") {
-        when(it.lowercase()) {
-            "walking" -> "Walk"
-            "dlr" -> "DLR"
-            "elizabeth-line" -> "Elizabeth"
-            else -> it.replaceFirstChar { c -> c.uppercase() }
+@Composable private fun TransportIcons(estimate:Estimate) {
+    val modes=estimate.legs.map { it.mode.lowercase() }.distinct()
+    if(modes.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        modes.forEach { mode ->
+            val label=when(mode) {
+                "walking" -> "Walk"
+                "dlr" -> "DLR"
+                "elizabeth-line" -> "Elizabeth"
+                else -> mode.replaceFirstChar { it.uppercase() }
+            }
+            val tint=modeColor(mode)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                Glyph(mode,tint,16.dp)
+                Text(label,color=tint,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+            }
         }
-    }.ifBlank { "Travel" }
+    }
+}
 
 @Composable private fun HomeStopMenu(
     stop:Recommendation,canCommit:Boolean,canRecord:Boolean,onCommit:()->Unit,onRecord:()->Unit
