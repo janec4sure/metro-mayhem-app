@@ -52,7 +52,9 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     points:List<Checkpoint>,origin:Origin,modifier:Modifier,
     proposed:List<Recommendation> = emptyList(), planOrigin:Origin=origin,
     arrivalMinutes:List<Int> = emptyList(), showPlan:Boolean=true,
-    committedRoute:Estimate?=null, committedPoint:Checkpoint?=null
+    committedRoute:Estimate?=null, committedPoint:Checkpoint?=null,
+    trace:List<TraceRequest> = emptyList(), selectedEdges:Set<Pair<String,String>> = emptySet(),
+    showDiscarded:Boolean=false
 ) {
     val markers=remember(points) { points.mapNotNull { p ->
         StationDistances.position(p.station,p.stationLabel)?.let { MapPoint(p,it.first,it.second) }
@@ -164,6 +166,27 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                             srcSize=IntSize(w,h),dstOffset=at,dstSize=dest)
                     } else drawRect(Color(0xffcbd7dd),Offset(tile.left,tile.top),
                         androidx.compose.ui.geometry.Size(tile.size,tile.size),style=Stroke(1f))
+                }
+            }
+            if(trace.isNotEmpty()) {
+                val dash=PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(),5.dp.toPx()))
+                for(event in trace) {
+                    val chosen=(event.from to event.to) in selectedEdges
+                    val hasChoice=selectedEdges.any { it.first==event.from }
+                    if(!showDiscarded && hasChoice && !chosen) continue
+                    val a=StationDistances.position(event.from)
+                    val b=StationDistances.position(event.to)
+                    if(a==null || b==null || a==b) continue
+                    val colour=when {
+                        chosen -> Color(0xff006b43)
+                        event.status=="Requesting" -> Color(0xffe58800)
+                        event.status=="Failed" || event.status=="Timed out" -> Color(0xffc33434)
+                        else -> Color(0xff7944b5)
+                    }
+                    drawLine(colour.copy(alpha=if(chosen) 1f else .65f),
+                        screen(a.first,a.second),screen(b.first,b.second),
+                        strokeWidth=(if(chosen) 4 else 2).dp.toPx(),pathEffect=if(chosen) null else dash)
+                    if(!chosen) drawCircle(colour,3.dp.toPx(),screen(b.first,b.second))
                 }
             }
             if(showPlan) {

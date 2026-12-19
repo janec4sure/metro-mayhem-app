@@ -82,8 +82,12 @@ private fun rebaseEstimate(estimate:Estimate,reference:Long):Estimate {
     return estimate.copy(minutes=((arrival-reference+59999)/60000).toInt().coerceAtLeast(0))
 }
 
+data class TraceRequest(val from:String,val to:String,val departure:String,val status:String,val minutes:Int?=null)
+data class TraceSelection(val edges:Set<Pair<String,String>>)
 /** Builds a directed travel snapshot progressively. Reuses recent inter-stop estimates. */
 class LivePlanner(private val api: Transit, keyed: Boolean) {
+    var onTrace:((TraceRequest)->Unit)?=null
+    var onSelection:((TraceSelection)->Unit)?=null
     private val gate=RateGate(if(keyed) 450 else 45)
     private val parallel=Semaphore(6)
     private val preferred=mutableMapOf<Pair<String,String>,Pair<Long,Estimate>>()
@@ -111,10 +115,14 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         if(depart.isBlank()) preferred[k]?.let {
             if(estimateUsableAt(it.second,reference,it.first,epochMillis())) return rebaseEstimate(it.second,reference)
         }
-        cachedRoute(from,to,depart)?.let { return it }
+        cachedRoute(from,to,depart)?.let {
+            onTrace?.invoke(TraceRequest(from,to,depart,"Cached",it.minutes))
+            return it
+        }
         val cacheKey=Triple(from,to,depart)
         return parallel.withPermit {
             if(!gate.acquire()) { onIssue(RouteIssue.RATE_LIMIT);return@withPermit null }
+            onTrace?.invoke(TraceRequest(from,to,depart,"Requesting"))
             try {
                 var result=withTimeout(25000) { api.journey(from,to,depart=depart) }
                 if(walkLinks.any { (it.a.id==from && it.b.id==to) || (it.b.id==from && it.a.id==to) }) {
@@ -127,11 +135,16 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     catch(_:Exception) { }
                 }
                 cache[cacheKey]=epochMillis() to result
+                onTrace?.invoke(TraceRequest(from,to,depart,"Ready",result.minutes))
                 result
-            } catch(e:TimeoutCancellationException) { onIssue(RouteIssue.TIMEOUT);null }
+            } catch(e:TimeoutCancellationException) {
+                onTrace?.invoke(TraceRequest(from,to,depart,"Timed out"))
+                onIssue(RouteIssue.TIMEOUT);null
+            }
             catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 if(e is TransitHttpError && e.status==429 && !e.keyRejected) gate.backOff(e.retryAfterMillis)
+                onTrace?.invoke(TraceRequest(from,to,depart,"Failed"))
                 onIssue(issueFor(e));null
             }
         }
@@ -189,6 +202,9 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     points.map { it.service }.toIntArray(),budget,buffer,ends,reserve,points.indexOfFirst { it.id==forcedId })
             }
             val legs=p.order.mapIndexed { index,i -> if(index==0) first[i] else routes[p.order[index-1]][i] }
+            onSelection?.invoke(TraceSelection(p.order.mapIndexed { index,i ->
+                (if(index==0) originId else points[p.order[index-1]].station) to points[i].station
+            }.toSet()))
             publish(LivePlan(p,points,p.order.firstOrNull()?.let { first[it] },checked,total,failed,epochMillis(),legs,first.toList(),forecastChecked,issues.toMap()))
             return p
         }
@@ -292,6 +308,9 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         val finalOrder=if(finish==null) order else if(complete) order else emptyList()
         val finalPlan=Plan(finalOrder,finalOrder.sumOf { points[it].points+points[it].bonus },
             if(finalOrder.isEmpty()) 0 else elapsed,if(complete) candidate.finishMinutes else null)
+        onSelection?.invoke(TraceSelection(finalOrder.mapIndexed { index,i ->
+            (if(index==0) originId else points[finalOrder[index-1]].station) to points[i].station
+        }.toSet()))
         publish(LivePlan(finalPlan,points,finalOrder.firstOrNull()?.let { verified.first() },
             checked,total,failed,epochMillis(),verified.take(finalOrder.size),first.toList(),forecastChecked,issues.toMap()))
     }

@@ -73,6 +73,10 @@ private val shape=RoundedCornerShape(20.dp)
     var finish by remember { mutableStateOf(saved?.finish) }
     var buffer by remember { mutableStateOf(saved?.buffer ?: 2) }
     var walkingSpeed by remember { mutableIntStateOf(saved?.walkingSpeed ?: 48) }
+    var geekMode by remember { mutableStateOf(saved?.geekMode ?: false) }
+    val trace=remember { mutableStateMapOf<Triple<String,String,String>,TraceRequest>() }
+    var traceSelection by remember { mutableStateOf(emptySet<Pair<String,String>>()) }
+    var showDiscarded by remember { mutableStateOf(false) }
     var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
     var key by remember { mutableStateOf(saved?.key ?: "") }
     var auth by remember { mutableStateOf(saved?.auth ?: TflAuth.SUBSCRIPTION) }
@@ -81,7 +85,7 @@ private val shape=RoundedCornerShape(20.dp)
         val backup=simBackup ?: return
         points=backup.points;origin=backup.origin;deadline=backup.deadline
         finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key;auth=backup.auth;backupKey=backup.backupKey
-        commitment=backup.commitment;walkingSpeed=backup.walkingSpeed
+        commitment=backup.commitment;walkingSpeed=backup.walkingSpeed;geekMode=backup.geekMode
         simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
     }
     var live by remember { mutableStateOf<LivePlan?>(null) }
@@ -91,20 +95,39 @@ private val shape=RoundedCornerShape(20.dp)
     var searchError by remember { mutableStateOf(false) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
+    SideEffect {
+        planner.onTrace=if(geekMode) { event ->
+            trace[Triple(event.from,event.to,event.departure)]=event
+            if(trace.size>600) trace.remove(trace.keys.first())
+        } else null
+        planner.onSelection=if(geekMode) { selection -> traceSelection=selection.edges } else null
+    }
+    LaunchedEffect(geekMode) {
+        if(!geekMode) { trace.clear();traceSelection=emptySet();showDiscarded=false }
+    }
     TrackLocation(tracking,{next ->
         if(locationMoved(origin,next)) origin=next
     },{tracking=false;message=it})
     LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup,commitment,walkingSpeed) {
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,simBackup,commitment,walkingSpeed,geekMode) {
         val backup=simBackup
-        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed)
-        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey,backup.commitment,backup.walkingSpeed)
+        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed,geekMode)
+        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key,backup.auth,backup.backupKey,backup.commitment,backup.walkingSpeed,backup.geekMode)
     }
     val committedPoint=commitment?.let { c -> points.find { it.id==c.checkpointId && !it.done } }
     val activeCommitment=commitment?.takeIf { committedPoint!=null && simTime==null }
     val planningOrigin=if(activeCommitment!=null && committedPoint!=null)
         Origin(StationNames.resolve(committedPoint.station,committedPoint.stationLabel),checkpointStation(committedPoint)) else origin
     val commitmentReady=activeCommitment==null || now>=activeCommitment.readyAt
+    LaunchedEffect(geekMode) {
+        if(geekMode) {
+            var from=StationNames.resolve(planningOrigin.id,planningOrigin.name)
+            traceSelection=results.map { stop ->
+                val to=StationNames.resolve(stop.checkpoint.station,stop.checkpoint.stationLabel)
+                (from to to).also { from=to }
+            }.toSet()
+        }
+    }
     LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,walkingSpeed,forced,refresh,planner,simTime,simRemaining) {
         val context=listOf(points,planningOrigin,activeCommitment,deadline,finish,buffer,reserve,walkingSpeed,forced,planner,simTime,simRemaining)
         val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
@@ -528,7 +551,8 @@ private val shape=RoundedCornerShape(20.dp)
                         Box(Modifier.fillMaxSize()) {
                             CheckpointMap(visible,origin,Modifier.fillMaxSize(),
                                 feasible,planningOrigin,arrivalMinutes,showPlan,
-                                activeCommitment?.route,committedPoint?.takeIf { activeCommitment!=null })
+                                activeCommitment?.route,committedPoint?.takeIf { activeCommitment!=null },
+                                if(geekMode) trace.values.toList() else emptyList(),traceSelection,showDiscarded)
                             Box(Modifier.align(Alignment.TopStart).padding(10.dp)) {
                                 FilledTonalButton(onClick={options=true},
                                     colors=ButtonDefaults.filledTonalButtonColors(containerColor=Color.White,contentColor=Color(0xff16303b))) {
@@ -540,9 +564,20 @@ private val shape=RoundedCornerShape(20.dp)
                                         leadingIcon={Checkbox(showPlan,onCheckedChange=null)},onClick={showPlan=!showPlan})
                                     DropdownMenuItem(text={Text("Show completed stops",color=ink)},
                                         leadingIcon={Checkbox(showDone,onCheckedChange=null)},onClick={showDone=!showDone})
+                                    DropdownMenuItem(text={Text("Geek mode",color=ink)},
+                                        leadingIcon={Checkbox(geekMode,onCheckedChange=null)},onClick={geekMode=!geekMode;options=false})
+                                    if(geekMode) DropdownMenuItem(text={Text("Run fresh exploration",color=ink)},onClick={
+                                        trace.clear();traceSelection=emptySet();planner.invalidate();refresh++;options=false
+                                    })
+                                    if(geekMode) DropdownMenuItem(text={Text("Show discarded requests",color=ink)},
+                                        leadingIcon={Checkbox(showDiscarded,onCheckedChange=null)},onClick={showDiscarded=!showDiscarded})
                                     DropdownMenuItem(text={Text("Map legend",color=ink)},onClick={options=false;dialog="mapLegend"})
                                 }
                             }
+                            if(geekMode) Text("Geek mode · ${trace.size} explored links · ${traceSelection.size} selected links",
+                                Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=24.dp)
+                                    .background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp),
+                                color=Color(0xff16303b),fontSize=11.sp)
                             if(unmapped>0) Text("$unmapped stops lack coordinates",
                                 Modifier.align(Alignment.CenterStart).padding(8.dp).background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp),
                                 color=Color(0xff16303b),fontSize=11.sp)
@@ -608,6 +643,7 @@ private val shape=RoundedCornerShape(20.dp)
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
                         }
                         Text("Journey times come from TfL and may change. Follow event rules and station guidance.",color=muted,fontSize=13.sp)
+                        Text("Metro Mayhem ${BuildInfo.version} · build ${BuildInfo.build}",color=muted,fontSize=12.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -624,12 +660,12 @@ private val shape=RoundedCornerShape(20.dp)
         when(dialog) {
             "mapLegend" -> AlertDialog(onDismissRequest={dialog=""},containerColor=panel,
                 title={Text("Map legend",color=ink)},
-                text={Text("Numbered stops follow the proposed plan. Solid lines show TfL journey paths where available. Dashed lines indicate missing path data. Green circles show checkpoint radii. The blue dot shows your location. Tap a stop for details.",color=muted)},
+                text={Text("Numbered stops follow the proposed plan. Solid lines show TfL journey paths where available. Dashed lines indicate missing path data. Green circles show checkpoint radii. The blue dot shows your location. Geek mode shows green selected links, orange requests in progress, purple explored links and red failures. Exploration links connect endpoints. Tap a stop for details.",color=muted)},
                 confirmButton={TextButton(onClick={dialog=""}) {Text("Done",color=lime)}})
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
-                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed)
+                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key,auth,backupKey,commitment,walkingSpeed,geekMode)
                     commitment=null;tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
                 })
             "commit" -> committing?.let { r ->

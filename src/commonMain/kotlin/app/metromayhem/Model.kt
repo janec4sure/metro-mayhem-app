@@ -78,10 +78,10 @@ private fun readEstimate(element:JsonElement?):Estimate? {
     return if(legs.isEmpty()) null else Estimate(element["minutes"].num(),legs)
 }
 
-fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null, walkingSpeed:Int=48) {
+fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: Origin?=null, buffer:Int=2, reserve:Int=10, key:String="", auth:TflAuth=TflAuth.SUBSCRIPTION, backupKey:String="", commitment:Commitment?=null, walkingSpeed:Int=48, geekMode:Boolean=false) {
     writeStore(buildJsonObject {
         put("origin", buildJsonObject { put("id",origin.id); put("name",origin.name) })
-        put("walkingSpeed",walkingSpeed); put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
+        put("geekMode",geekMode); put("walkingSpeed",walkingSpeed); put("deadline",deadline); put("buffer",buffer); put("reserve",reserve); put("key",key); put("auth",auth.name); put("backupKey",backupKey)
         if(commitment!=null) put("commitment",buildJsonObject {
             put("checkpointId",commitment.checkpointId);put("arrivalAt",commitment.arrivalAt);put("readyAt",commitment.readyAt)
             put("from",commitment.from)
@@ -93,7 +93,7 @@ fun saveRace(points: List<Checkpoint>, origin: Origin, deadline: Long, finish: O
         } }))
     }.toString())
 }
-data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="", val commitment:Commitment?=null, val walkingSpeed:Int=48)
+data class Saved(val points: List<Checkpoint>, val origin: Origin, val deadline: Long, val finish:Origin?=null, val buffer:Int=2, val reserve:Int=10, val key:String="", val auth:TflAuth=TflAuth.SUBSCRIPTION, val backupKey:String="", val commitment:Commitment?=null, val walkingSpeed:Int=48, val geekMode:Boolean=false)
 fun loadRace(): Saved? = try {
     val root = json.parseToJsonElement(readStore() ?: error("empty")).obj()
     val o = root["origin"].obj()
@@ -104,7 +104,7 @@ fun loadRace(): Saved? = try {
         val arrival=it["arrivalAt"].str().toLongOrNull()
         val ready=it["readyAt"].str().toLongOrNull()
         if(id.isNotBlank() && arrival!=null && ready!=null && ready>=arrival) Commitment(id,arrival,ready,readEstimate(it["route"]),it["from"].str()) else null
-    },(root["walkingSpeed"]?.num() ?: 48).coerceIn(20,90))
+    },(root["walkingSpeed"]?.num() ?: 48).coerceIn(20,90),root["geekMode"].str()=="true")
 } catch (_: Exception) { null }
 
 class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryAfterMillis:Long=60000, val keyLabel:String=""):Exception("TfL HTTP $status")

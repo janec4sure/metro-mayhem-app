@@ -4,12 +4,26 @@ plugins {
     id("org.jetbrains.compose") version "1.9.2"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
+val generateBuildInfo by tasks.registering {
+    val output = layout.buildDirectory.dir("generated/buildInfo/commonMain")
+    val appVersion = "2.3.0"
+    val appBuild = 38
+    outputs.dir(output)
+    inputs.property("version",appVersion)
+    inputs.property("build",appBuild)
+    doLast {
+        val file = output.get().file("app/metromayhem/BuildInfo.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText("package app.metromayhem\nobject BuildInfo { const val version = \"$appVersion\"; const val build = $appBuild }\n")
+    }
+}
 kotlin {
     androidTarget()
     iosArm64 { binaries.framework { baseName = "MetroMayhem"; isStatic = true } }
     iosSimulatorArm64 { binaries.framework { baseName = "MetroMayhem"; isStatic = true } }
     iosX64 { binaries.framework { baseName = "MetroMayhem"; isStatic = true } }
     sourceSets {
+        val commonMain by getting { kotlin.srcDir(generateBuildInfo) }
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
@@ -33,8 +47,8 @@ android {
         applicationId = "app.metromayhem.race"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "2.2.4"
+        versionCode = 38
+        versionName = "2.3.0"
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
     sourceSets["main"].res.srcDir("src/androidMain/res")
