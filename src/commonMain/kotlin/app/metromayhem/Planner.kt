@@ -115,7 +115,7 @@ fun suggestEdges(
             val edge=path.last to j
             val known=travel[path.last][j]
             if(known>=UNREACHABLE && (edge in attempted || path.last==n)) continue
-            val local=localCosts?.get(path.last)?.get(j) ?: UNREACHABLE
+            val local=localCosts?.getOrNull(path.last)?.getOrNull(j) ?: UNREACHABLE
             val duration=if(known<UNREACHABLE) known else if(local<UNREACHABLE) local else
                 if(travel[n][path.last]>=UNREACHABLE || travel[n][j]>=UNREACHABLE) 15
                 else maxOf(8, kotlin.math.abs(travel[n][path.last]-travel[n][j])+5)

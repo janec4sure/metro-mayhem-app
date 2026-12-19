@@ -17,7 +17,7 @@ public class SparsePlannerChecks {
         Set<Pair<Integer,Integer>> attempted=new HashSet<>();
         for(int round=0;round<4;round++) {
             List<Pair<Integer,Integer>> batch=PlannerKt.suggestEdges(
-                travel,reward,service,180,2,null,0,3,attempted,12,null);
+                travel,reward,service,180,2,null,0,3,attempted,12,new int[n][n]);
             if(batch.size()>12 || new HashSet<>(batch).size()!=batch.size())
                 throw new AssertionError("Invalid batch");
             for(Pair<Integer,Integer> edge:batch) {

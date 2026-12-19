@@ -81,6 +81,7 @@ private val shape=RoundedCornerShape(20.dp)
     var planContext by remember { mutableStateOf<List<Any?>?>(null) }
     var retainedPlan by remember { mutableStateOf(false) }
     var retryAt by remember { mutableStateOf(0L) }
+    var searchError by remember { mutableStateOf(false) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
     TrackLocation(tracking,{next ->
@@ -96,6 +97,7 @@ private val shape=RoundedCornerShape(20.dp)
         val context=listOf(points,origin,deadline,finish,buffer,reserve,forced,planner,simTime,simRemaining)
         val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
         retainedPlan=false
+        searchError=false
         busy=true; message=""
         if(previous==null) { results=emptyList(); live=null; planContext=null; updated=0L }
         fun display(snapshot:LivePlan) {
@@ -127,7 +129,8 @@ private val shape=RoundedCornerShape(20.dp)
         } catch (e:CancellationException) { throw e }
         catch (_:Exception) {
             if(previous!=null) { retainedPlan=true; display(previous) }
-            message="Can't reach TfL. Check your connection and refresh."
+            searchError=true
+            message="Route search stopped before it could finish."
         }
         finally { busy=false }
     }
@@ -251,6 +254,14 @@ private val shape=RoundedCornerShape(20.dp)
                             }
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
                             else Action("Refresh routes",{refresh++})
+                        }
+                        if(searchError) {
+                            Column(Modifier.fillMaxWidth().background(coral.copy(alpha=.10f),shape).padding(14.dp),
+                                verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                Text("Route search stopped",color=coral,fontWeight=FontWeight.Bold)
+                                Text("The displayed plan may be incomplete.",color=muted,fontSize=13.sp)
+                                TextButton(onClick={refresh++}) { Text("Retry search",color=lime) }
+                            }
                         }
                         if(retryAt>0L) {
                             val remaining=((retryAt-now+999)/1000).coerceAtLeast(0)
