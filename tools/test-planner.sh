@@ -7,7 +7,8 @@ COROUTINES=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1
 CLASSES=build/tmp/kotlin-classes/debug
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-javac -cp "$CLASSES:$STDLIB" -d "$OUT" tools/SparsePlannerChecks.java tools/PlannerStress.java tools/DisruptionStress.java tools/FixtureChecks.java tools/SimulationChecks.java
+javac -cp "$CLASSES:$STDLIB" -d "$OUT" tools/CacheValidityChecks.java tools/SparsePlannerChecks.java tools/PlannerStress.java tools/DisruptionStress.java tools/FixtureChecks.java tools/SimulationChecks.java
+java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" CacheValidityChecks
 java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" SparsePlannerChecks
 java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" PlannerStress
 java -Xmx1g -cp "$OUT:$CLASSES:$STDLIB" DisruptionStress

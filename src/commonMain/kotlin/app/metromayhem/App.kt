@@ -299,7 +299,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     else message.ifBlank { "Add a checkpoint to begin." },color=ink)
                             }
                             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=mint)
-                            else Action("Refresh routes",{refresh++})
+                            else Action("Refresh routes",{planner.invalidate();refresh++})
                         }
                         if(searchError) {
                             Column(Modifier.fillMaxWidth().background(coral.copy(alpha=.10f),shape).padding(14.dp),
@@ -412,8 +412,8 @@ private val shape=RoundedCornerShape(20.dp)
                                 Label("PLANNED STOPS")
                                 Text(if(busy) "Updating…" else if(updated>0) "Updated ${((now-updated)/60000).coerceAtLeast(0)} min ago" else "No live update yet",color=muted,fontSize=12.sp)
                             }
-                            TextButton(onClick={forced=null;refresh++}) {
-                                Glyph("route",mint,18.dp);Spacer(Modifier.width(5.dp));Text("Replan",color=mint)
+                            TextButton(onClick={forced=null;planner.invalidate();refresh++}) {
+                                Glyph("route",mint,18.dp);Spacer(Modifier.width(5.dp));Text("Refresh live routes",color=mint)
                             }
                         }
                         if(live?.issues?.isNotEmpty()==true) {
