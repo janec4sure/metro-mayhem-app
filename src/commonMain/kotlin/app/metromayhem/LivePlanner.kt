@@ -261,27 +261,38 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
         }
         total=checked
-        // Check the next few planned legs at their expected departure times.
-        // A slower forecast raises the snapshot cost and triggers a new search.
+        // Verify the chosen sequence in order. Each departure follows the
+        // preceding arrival, task and buffer, even when the duration is unchanged.
         val candidate=update()
-        var arrival=candidate.order.firstOrNull()?.let { first[it]?.legs?.lastOrNull()?.arrival }.orEmpty()
-        var previous=candidate.order.firstOrNull() ?: -1
-        var changed=false
-        for(i in candidate.order.drop(1).take(3)) {
-            if(previous<0 || arrival.length<16) break
-            val depart=addLocalMinutes(arrival,points[previous].service+buffer)
-            if(depart.isBlank()) break
-            val forecast=route(points[previous].station,points[i].station,depart,record)
-            if(forecast==null) { failed++;break }
-            forecastChecked++
-            if(forecast.minutes>travel[previous][i]) {
-                travel[previous][i]=forecast.minutes
-                routes[previous][i]=forecast
-                changed=true
-            }
-            arrival=forecast.legs.lastOrNull()?.arrival.orEmpty()
+        if(candidate.order.isEmpty()) return@coroutineScope
+        val verified=mutableListOf<Estimate>()
+        val order=mutableListOf<Int>()
+        var elapsed=0
+        var nextDeparture=departure.ifBlank { londonNow() }
+        var previous=-1
+        for(i in candidate.order) {
+            val estimate=if(previous<0) first[i] else
+                route(points[previous].station,points[i].station,nextDeparture,record)
+            if(estimate==null) { failed++;break }
+            val cost=estimate.minutes+(if(estimate.minutes>0) buffer else 0)+points[i].service
+            if(elapsed+cost>availableMinutes()) break
+            if(previous>=0) forecastChecked++
+            verified.add(estimate)
+            order.add(i)
+            elapsed+=cost
+            val arrival=estimate.legs.lastOrNull()?.arrival.orEmpty()
+            nextDeparture=if(arrival.length>=16)
+                addLocalMinutes(arrival,points[i].service+buffer)
+                else addLocalMinutes(nextDeparture,cost)
+            if(nextDeparture.isBlank()) break
             previous=i
         }
-        if(changed || forecastChecked>0 || issues.isNotEmpty()) update()
+        // Never display later legs with timestamps from the initial snapshot.
+        val complete=order.size==candidate.order.size
+        val finalOrder=if(finish==null) order else if(complete) order else emptyList()
+        val finalPlan=Plan(finalOrder,finalOrder.sumOf { points[it].points+points[it].bonus },
+            if(finalOrder.isEmpty()) 0 else elapsed,if(complete) candidate.finishMinutes else null)
+        publish(LivePlan(finalPlan,points,finalOrder.firstOrNull()?.let { verified.first() },
+            checked,total,failed,epochMillis(),verified.take(finalOrder.size),first.toList(),forecastChecked,issues.toMap()))
     }
 }
