@@ -1084,6 +1084,67 @@ object LondonRailGraph {
         result
     }
 
+    /**
+     * Estimate checkpoint-to-checkpoint times using walking access to nearby rail
+     * stations. Multiple stations are considered at each end. These costs only
+     * guide search; TfL still verifies actual journeys.
+     *
+     * Access assumes a 25% street detour and a 3-minute boarding allowance.
+     * The station graph has no pedestrian network or interchange timetable.
+     */
+    fun coordinateEstimates(positions:List<Pair<Double,Double>?>, walkingSpeed:Int):Array<IntArray> {
+        val size=links.size
+        val speed=walkingSpeed.coerceIn(20,90)/10.0
+        val access=positions.map { position ->
+            val seconds=IntArray(size) { Int.MAX_VALUE }
+            if(position!=null) {
+                for((id,node) in index) {
+                    val station=StationDistances.position(id) ?: continue
+                    val km=StationDistances.distanceBetween(position,station)
+                    if(km>1.0) continue
+                    val walk=kotlin.math.ceil(km*1.25/speed*3600).toInt()
+                    if(walk<seconds[node]) seconds[node]=walk
+                }
+            }
+            seconds
+        }
+        val result=Array(positions.size) { IntArray(positions.size) { UNREACHABLE } }
+        for(source in positions.indices) {
+            val dist=access[source].copyOf()
+            val visited=BooleanArray(size)
+            if(dist.all { it==Int.MAX_VALUE }) continue
+            // Multi-source Dijkstra starts with every reachable station's
+            // access time. Edge costs in this graph are approximate minutes.
+            for(step in 0 until size) {
+                var best=-1
+                for(node in 0 until size) {
+                    if(!visited[node] && dist[node]!=Int.MAX_VALUE &&
+                        (best<0 || dist[node]<dist[best])) best=node
+                }
+                if(best<0) break
+                visited[best]=true
+                for((next,minutes) in links[best]) {
+                    val cost=dist[best]+minutes*60
+                    if(cost<dist[next]) dist[next]=cost
+                }
+            }
+            for(target in positions.indices) {
+                if(source==target) { result[source][target]=0;continue }
+                var seconds=Int.MAX_VALUE
+                for(node in 0 until size) {
+                    val exit=access[target][node]
+                    if(exit!=Int.MAX_VALUE && dist[node]!=Int.MAX_VALUE) {
+                        // A same-station path can represent walking only.
+                        val total=dist[node]+exit+180
+                        if(total<seconds) seconds=total
+                    }
+                }
+                if(seconds!=Int.MAX_VALUE) result[source][target]=(seconds+59)/60
+            }
+        }
+        return result
+    }
+
     /** Null means no reliable local match or no path. */
     fun estimates(stations:List<String>):Array<IntArray> {
         val ids=stations.map { index[it] }

@@ -258,6 +258,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             val stations=points.map { it.station }
             val rail=LondonRailGraph.estimates(stations)
             val positions=points.map { StationDistances.position(it.station,it.stationLabel) }
+            val coordinateRail=LondonRailGraph.coordinateEstimates(positions,walkingSpeed)
             val bus=LondonBusGraph.estimates(positions,walkingSpeed)
             Array(n) { i -> IntArray(n) { j ->
                 val a=positions[i]; val b=positions[j]
@@ -267,7 +268,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     if(km<=3.0) kotlin.math.ceil(km*1.25/(walkingSpeed.coerceIn(20,90)/10.0)*60).toInt()
                     else UNREACHABLE
                 } else UNREACHABLE
-                minOf(rail[i][j],walk,bus[i][j])
+                minOf(rail[i][j],coordinateRail[i][j],walk,bus[i][j])
             } }
         }.also { localEstimateCache=localKey to it }
         val edgeBudget=minOf(n*(n-1),48)
