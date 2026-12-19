@@ -37,5 +37,11 @@ android {
         versionName = "1.0.3"
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
+    buildTypes {
+        getByName("release") {
+            // Preview distribution uses the same signing key as debug previews.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
