@@ -59,6 +59,9 @@ fun loadRace(): Saved? = try {
     },Origin(o["id"].str(),o["name"].str()),root["deadline"].str().toLong(),root["finish"]?.obj()?.let { Origin(it["id"].str(),it["name"].str()) },root["buffer"]?.num() ?: 2,root["reserve"]?.num() ?: 10,root["key"].str())
 } catch (_: Exception) { null }
 
+class TransitHttpError(val status:Int):Exception("TfL HTTP $status")
+class NoJourney:Exception("TfL returned no journeys")
+
 class Transit(private val key: String = "") {
     private val client = HttpClient()
     suspend fun search(query: String): List<Origin> {
@@ -83,9 +86,9 @@ class Transit(private val key: String = "") {
             }
             if(key.isNotBlank()) parameter("subscription-key",key)
         }
-        check(response.status.value in 200..299) { "TfL returned ${response.status.value}" }
+        if(response.status.value !in 200..299) throw TransitHttpError(response.status.value)
         val journeys = json.parseToJsonElement(response.bodyAsText()).obj()["journeys"].arr()
-        val j = journeys.map { it.obj() }.filter { it["duration"].num()>0 }.minByOrNull { it["duration"].num() } ?: error("No route found")
+        val j = journeys.map { it.obj() }.filter { it["duration"].num()>0 }.minByOrNull { it["duration"].num() } ?: throw NoJourney()
         return Estimate(j["duration"].num(),j["legs"].arr().map { val l=it.obj()
             Leg(l["mode"].obj()["name"].str(),l["instruction"].obj()["summary"].str().ifBlank { "Continue" },l["duration"].num(),
                 l["departureTime"].str(),l["arrivalTime"].str(),l["departurePoint"].obj()["naptanId"].str(),

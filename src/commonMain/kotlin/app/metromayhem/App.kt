@@ -41,6 +41,15 @@ private val shape=RoundedCornerShape(20.dp)
     var origin by remember { mutableStateOf(saved?.origin?.let { if(it.name=="Current location") it.copy(name="Last GPS fix") else it } ?: stations.first()) }
     var deadline by remember { mutableStateOf(saved?.deadline ?: (epochMillis()+300*60_000L)) }
     var now by remember { mutableStateOf(epochMillis()) }
+    var simTime by remember { mutableStateOf<String?>(null) }
+    var simRemaining by remember { mutableStateOf(0) }
+    var simBackup by remember { mutableStateOf<Saved?>(null) }
+    fun advanceSimulation(amount:Int) {
+        val time=simTime ?: return
+        val step=amount.coerceIn(0,simRemaining)
+        simTime=addLocalMinutes(time,step).takeIf { it.isNotBlank() } ?: time
+        simRemaining=(simRemaining-step).coerceAtLeast(0)
+    }
     var tab by remember { mutableStateOf(0) }
     var dialog by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Checkpoint?>(null) }
@@ -60,23 +69,33 @@ private val shape=RoundedCornerShape(20.dp)
     var buffer by remember { mutableStateOf(saved?.buffer ?: 2) }
     var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
     var key by remember { mutableStateOf(saved?.key ?: "") }
+    fun exitSimulation() {
+        val backup=simBackup ?: return
+        points=backup.points;origin=backup.origin;deadline=backup.deadline
+        finish=backup.finish;buffer=backup.buffer;reserve=backup.reserve;key=backup.key
+        simTime=null;simBackup=null;simRemaining=0;tracking=false;forced=null
+    }
     var live by remember { mutableStateOf<LivePlan?>(null) }
     val planner=remember(key) { LivePlanner(Transit(key),key.isNotBlank()) }
     TrackLocation(tracking,{next ->
         if(locationMoved(origin,next)) origin=next
     },{tracking=false;message=it})
     LaunchedEffect(Unit) { while(true) { now=epochMillis(); delay(1000) } }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key) { saveRace(points,origin,deadline,finish,buffer,reserve,key) }
-    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner) {
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,key,simBackup) {
+        val backup=simBackup
+        if(backup==null) saveRace(points,origin,deadline,finish,buffer,reserve,key)
+        else saveRace(backup.points,backup.origin,backup.deadline,backup.finish,backup.buffer,backup.reserve,backup.key)
+    }
+    LaunchedEffect(points,origin,deadline,finish,buffer,reserve,forced,refresh,planner,simTime,simRemaining) {
         busy=true; message=""; results=emptyList(); live=null
         try {
-            planner.build(origin,points,deadline,buffer,finish,reserve,forced) { snapshot ->
+            planner.build(origin,points,deadline,buffer,finish,reserve,forced,simTime,if(simTime!=null) simRemaining else null) { snapshot ->
                 live=snapshot
                 results=snapshot.plan.order.mapIndexedNotNull { i,index ->
                     snapshot.legs[i]?.let { Recommendation(snapshot.points[index],it,0.0) }
                 }
                 updated=snapshot.updated
-                message=if(snapshot.failed>0) "${snapshot.failed} travel estimates unavailable. Refresh to retry."
+                message=if(snapshot.failed>0) "${snapshot.failed} travel estimates unavailable."
                     else if(snapshot.plan.order.isEmpty()) "No checkpoint fits the remaining time."
                     else ""
             }
@@ -84,9 +103,9 @@ private val shape=RoundedCornerShape(20.dp)
         catch (_:Exception) { message="Can't reach TfL. Check your connection and refresh." }
         finally { busy=false }
     }
-    LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy) refresh++ } }
-    val mins=((deadline-now+59999)/60000).coerceAtLeast(0)
-    val seconds=((deadline-now)/1000).coerceAtLeast(0)
+    LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy && simTime==null) refresh++ } }
+    val mins=simTime?.let { simRemaining.toLong() } ?: ((deadline-now+59999)/60000).coerceAtLeast(0)
+    val seconds=simTime?.let { simRemaining*60L } ?: ((deadline-now)/1000).coerceAtLeast(0)
     val score=points.filter { it.done }.sumOf { it.points+it.bonus }
     val feasible=results
     val current=feasible.firstOrNull()
@@ -107,6 +126,8 @@ private val shape=RoundedCornerShape(20.dp)
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 when(tab) {
                     0 -> {
+                        SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
+                            onEdit={dialog="simulation"},onAdvance={advanceSimulation(it)})
                         Row(Modifier.fillMaxWidth().background(raised,shape).padding(14.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             StatTile("clock",if(seconds<60) "${seconds}s" else "${seconds/3600}h ${(seconds%3600)/60}m",
@@ -155,7 +176,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     Button(onClick={completing=current.checkpoint;dialog="complete"},
                                         colors=ButtonDefaults.buttonColors(containerColor=raised,contentColor=ink),
                                         shape=RoundedCornerShape(14.dp)) {
-                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text("Done")
+                                        Glyph("check",mint,19.dp);Spacer(Modifier.width(5.dp));Text(if(simTime==null) "Done" else "Simulate")
                                     }
                                 }
                             }
@@ -175,10 +196,10 @@ private val shape=RoundedCornerShape(20.dp)
                                 TextButton(onClick={tab=1}) {Text("Import checkpoints",color=mint,fontSize=13.sp)}
                             }
                         }
-                        if(busy && live!=null) {
+                        if(live!=null && (busy || live!!.checked<live!!.total)) {
                             val l=live!!
                             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                Text("Provisional plan · ${l.checked}/${l.total} routes checked",color=gold,fontSize=12.sp)
+                                Text("Partial plan · ${l.checked}/${l.total} routes checked",color=gold,fontSize=12.sp)
                                 LinearProgressIndicator(progress={if(l.total==0) 1f else l.checked.toFloat()/l.total},
                                     modifier=Modifier.fillMaxWidth(),color=gold)
                             }
@@ -215,7 +236,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     Text("${l.plan.minutes} min planned",color=sky,fontSize=14.sp,fontWeight=FontWeight.Bold)
                                 }
                                 if(l.forecastChecked>0) Text("${l.forecastChecked} onward legs checked at planned times",color=muted,fontSize=12.sp)
-                                Text("${((deadline-now)/60000-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=mint,fontSize=13.sp,fontWeight=FontWeight.Bold)
+                                Text("${(mins-l.plan.minutes-(l.plan.finishMinutes ?: 0)-(if(finish!=null) reserve+buffer else 0)).coerceAtLeast(0)} min spare (approx.)",color=mint,fontSize=13.sp,fontWeight=FontWeight.Bold)
                                 if(busy) {
                                     LinearProgressIndicator(progress={ if(l.total==0) 1f else l.checked.toFloat()/l.total },color=lime,modifier=Modifier.fillMaxWidth())
                                     Text("Checking routes · ${l.checked}/${l.total}",color=muted,fontSize=12.sp)
@@ -236,7 +257,26 @@ private val shape=RoundedCornerShape(20.dp)
                                 Glyph("route",mint,18.dp);Spacer(Modifier.width(5.dp));Text("Replan",color=mint)
                             }
                         }
-                        if(message.isNotBlank() && current!=null) Text(message,color=amber,fontSize=13.sp)
+                        if(live?.issues?.isNotEmpty()==true) {
+                            val issues=live!!.issues
+                            Column(Modifier.fillMaxWidth().background(coral.copy(alpha=.10f),shape).padding(12.dp),
+                                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                    Glyph("warning",coral,19.dp)
+                                    Text("Unavailable estimates",color=coral,fontWeight=FontWeight.Bold,fontSize=14.sp)
+                                }
+                                issues.forEach { (reason,count) ->
+                                    Text("$count · ${when(reason) {
+                                        RouteIssue.RATE_LIMIT -> "TfL rate limit"
+                                        RouteIssue.NO_ROUTE -> "No scheduled journey"
+                                        RouteIssue.TIMEOUT -> "Request timed out"
+                                        RouteIssue.NETWORK -> "Network error"
+                                        RouteIssue.INVALID -> "Invalid location or request"
+                                        RouteIssue.SERVER -> "TfL service error"
+                                    }}",color=muted,fontSize=12.sp)
+                                }
+                            }
+                        }
                         feasible.drop(1).forEachIndexed { index,r ->
                             CardBox {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -324,14 +364,17 @@ private val shape=RoundedCornerShape(20.dp)
                     2 -> {
                         Label("RACE CONTROL",lime)
                         Text("Race settings",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
+                        SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
+                            onEdit={dialog="simulation"},onAdvance={advanceSimulation(it)})
                         CardBox {
                             SectionHeading("clock","Time remaining",sky)
                             Text("$mins minutes",color=lime,fontSize=22.sp)
-                            Row { Action("− 15 min",{deadline-=900000}); Spacer(Modifier.width(8.dp)); Action("+ 15 min",{deadline+=900000}) }
-                            Action("Start a 5-hour window",{deadline=epochMillis()+18000000})
+                            Row { Action("− 15 min",{if(simTime!=null) simRemaining=(simRemaining-15).coerceAtLeast(0) else deadline-=900000}); Spacer(Modifier.width(8.dp)); Action("+ 15 min",{if(simTime!=null) simRemaining=(simRemaining+15).coerceAtMost(1440) else deadline+=900000}) }
+                            Action("Start a 5-hour window",{if(simTime!=null) simRemaining=300 else deadline=epochMillis()+18000000})
                             OutlinedTextField(minutesInput,{minutesInput=it.filter(Char::isDigit).take(4)},label={Text("Minutes remaining")},singleLine=true)
                             TextButton(enabled=minutesInput.toIntOrNull() in 1..1440,onClick={
-                                deadline=epochMillis()+minutesInput.toInt()*60000L;minutesInput=""
+                                if(simTime!=null) simRemaining=minutesInput.toInt() else deadline=epochMillis()+minutesInput.toInt()*60000L
+                                minutesInput=""
                             }) { Text("Set remaining time",color=lime) }
                         }
                         CardBox {
@@ -376,17 +419,34 @@ private val shape=RoundedCornerShape(20.dp)
             }
         }
         when(dialog) {
+            "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
+                onDismiss={dialog=""},onStart={time,remaining ->
+                    if(simBackup==null) simBackup=Saved(points,origin,deadline,finish,buffer,reserve,key)
+                    tracking=false;simTime=time;simRemaining=remaining;forced=null;dialog="";tab=0
+                })
             "complete" -> completing?.let { p ->
                 var earned by remember(p.id) { mutableStateOf(p.bonus.toString()) }
+                val index=live?.points?.indexOfFirst { it.id==p.id } ?: -1
+                val simTravel=live?.fromOrigin?.getOrNull(index)?.minutes
+                val simCost=(simTravel ?: 0)+p.service+(if(simTravel!=null && simTravel>0) buffer else 0)
+                val canSimulate=simTravel!=null && simCost<=simRemaining
                 AlertDialog(onDismissRequest={dialog=""},containerColor=panel,
-                    title={Text("Complete checkpoint",color=ink)},
+                    title={Text(if(simTime==null) "Complete checkpoint" else "Simulate checkpoint",color=ink)},
                     text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Text(p.name,color=ink,fontWeight=FontWeight.Bold)
-                        Text("Check in with the official race tracker first. Confirm the bonus actually earned.",color=muted)
+                        if(simTime==null) Text("Check in with the official race tracker first. Confirm the bonus actually earned.",color=muted)
+                        else {
+                            Text(when {
+                                simTravel==null -> "A direct travel estimate is required."
+                                !canSimulate -> "This stop exceeds the remaining simulation time."
+                                else -> "Advance ${simCost}m including travel, task and buffer."
+                            },color=violet)
+                        }
                         OutlinedTextField(earned,{earned=it.filter(Char::isDigit).take(4)},label={Text("Bonus earned")},singleLine=true)
                         Text("Base points: ${p.points}",color=muted)
                     }},
-                    confirmButton={TextButton(enabled=earned.toIntOrNull() in 0..9999,onClick={
+                    confirmButton={TextButton(enabled=earned.toIntOrNull() in 0..9999 && (simTime==null || canSimulate),onClick={
+                        if(simTime!=null) advanceSimulation(simCost)
                         points=points.map { if(it.id==p.id) it.copy(done=true,bonus=earned.toInt()) else it }
                         tracking=false;forced=null;origin=Origin(p.station,checkpointStation(p));dialog=""
                     }) {Text("Confirm done",color=lime)}},
@@ -443,7 +503,14 @@ private val shape=RoundedCornerShape(20.dp)
                         if(tightChanges(r.estimate.legs).isNotEmpty()) Text("Tight change · Check live departures in travel options.",color=amber,fontSize=12.sp)
                         Text("Check in using the official race app at the task location.",color=muted,fontSize=12.sp)
                     }},
-                    confirmButton={ TextButton(onClick={tracking=false;origin=Origin(r.checkpoint.station,checkpointStation(r.checkpoint));dialog=""}) { Text("I am here",color=lime) } },
+                    confirmButton={
+                        val index=live?.points?.indexOfFirst { it.id==r.checkpoint.id } ?: -1
+                        val direct=live?.fromOrigin?.getOrNull(index)
+                        TextButton(enabled=simTime==null || (direct!=null && direct.minutes+(if(direct.minutes>0) buffer else 0)<=simRemaining),onClick={
+                            if(simTime!=null && direct!=null) advanceSimulation(direct.minutes+(if(direct.minutes>0) buffer else 0))
+                            tracking=false;origin=Origin(r.checkpoint.station,checkpointStation(r.checkpoint));dialog=""
+                        }) { Text(if(simTime==null) "I am here" else "Simulate arrival",color=lime) }
+                    },
                     dismissButton={TextButton(onClick={dialog=""}) { Text("Close",color=muted) }})
             }
             "help" -> selected?.let { r ->

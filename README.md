@@ -24,6 +24,27 @@ Example location,"51.513093,-0.124436",30,0,5
 
 Required columns are `name`, `station` and `points`. Optional `bonus` defaults to 0 and `service_minutes` to 4. The station may be a TfL stop ID, station name or quoted latitude/longitude. Ambiguous station searches require a specific stop ID. Up to 16 checkpoints can be imported. Enter the currently available bonus and update it if another team claims it. Completion and scores are recorded locally.
 
+### Simulation
+
+Choose **Race → Simulation**, enter a London local date and time and the
+remaining race minutes, then select **Set clock**. The +5m, +15m and +60m
+controls advance the clock. Open a route and choose **Simulate arrival** to
+advance by travel time and buffer. **Simulate** on the next checkpoint advances
+by travel, buffer and task time and records its completion in the session.
+Choose **Live** to restore the original race state. Simulation changes are
+discarded on exit or app restart.
+
+Simulation requests TfL journeys for the chosen departure time. The initial
+matrix uses that same departure time for each pair, and up to three onward legs
+are checked at their predicted times. Results depend on TfL timetable coverage.
+Past dates do not provide archived live conditions. London daylight-saving
+transitions can make a local time ambiguous or nonexistent.
+
+The unavailable-estimates panel separates rate limits, missing journeys, invalid
+requests, timeouts, network errors and TfL service errors. Overnight service
+gaps can cause missing journeys. A rate limit pauses further requests and leaves
+a partial plan. Retry with Replan after a minute or configure a TfL key.
+
 ### Planning and limitations
 
 The planner maximises base points plus entered bonuses subject to the remaining time, task durations, per-journey buffers and an optional finish reserve. Subset dynamic programming finds the best sequence for the available directed travel-time snapshot. It retains the earliest arrival for each visited subset and last checkpoint. Missing edges are treated as unavailable. Routes are checked progressively, so early plans are provisional.

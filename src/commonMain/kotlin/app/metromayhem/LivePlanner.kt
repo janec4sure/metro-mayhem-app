@@ -10,22 +10,39 @@ import kotlinx.coroutines.sync.withPermit
 private class RateGate(private val limit: Int) {
     private val mutex=Mutex()
     private val sent=mutableListOf<Long>()
-    suspend fun acquire() {
+    private var blockedUntil=0L
+    suspend fun backOff() { mutex.withLock { blockedUntil=epochMillis()+60_000 } }
+    suspend fun acquire():Boolean {
         while(true) {
             val wait=mutex.withLock {
                 val now=epochMillis()
                 sent.removeAll { now-it>=60_000 }
-                if(sent.size<limit) { sent.add(now); 0L }
+                if(now<blockedUntil) -1L
+                else if(sent.size<limit) { sent.add(now); 0L }
                 else (60_000-(now-sent.first())).coerceAtLeast(1)
             }
-            if(wait==0L) return
-            delay(wait)
+            if(wait<0L) return false
+            if(wait==0L) return true
+            delay(wait.coerceAtMost(1000))
         }
     }
 }
+enum class RouteIssue { RATE_LIMIT, NO_ROUTE, TIMEOUT, NETWORK, INVALID, SERVER }
+fun issueFor(e:Exception):RouteIssue=when(e) {
+    is TimeoutCancellationException -> RouteIssue.TIMEOUT
+    is NoJourney -> RouteIssue.NO_ROUTE
+    is TransitHttpError -> when(e.status) {
+        429 -> RouteIssue.RATE_LIMIT
+        300,400,404 -> RouteIssue.INVALID
+        else -> RouteIssue.SERVER
+    }
+    else -> RouteIssue.NETWORK
+}
+
 data class LivePlan(
     val plan: Plan, val points: List<Checkpoint>, val firstRoute: Estimate?,
-    val checked: Int, val total: Int, val failed: Int, val updated: Long, val legs:List<Estimate?>, val fromOrigin:List<Estimate?>, val forecastChecked:Int
+    val checked: Int, val total: Int, val failed: Int, val updated: Long, val legs:List<Estimate?>, val fromOrigin:List<Estimate?>, val forecastChecked:Int,
+    val issues:Map<RouteIssue,Int> = emptyMap()
 )
 
 /** Builds a directed travel snapshot progressively. Reuses recent inter-stop estimates. */
@@ -33,37 +50,42 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     private val gate=RateGate(if(keyed) 450 else 45)
     private val parallel=Semaphore(6)
     private val preferred=mutableMapOf<Pair<String,String>,Pair<Long,Estimate>>()
-    private val cache=mutableMapOf<Pair<String,String>,Pair<Long,Estimate>>()
+    private val cache=mutableMapOf<Triple<String,String,String>,Pair<Long,Estimate>>()
     fun invalidate() { cache.clear();preferred.clear() }
     fun prefer(from:String,to:String,estimate:Estimate) { preferred[from to to]=epochMillis() to estimate }
-    private suspend fun route(from:String,to:String, fresh:Boolean):Estimate? {
+    private suspend fun route(from:String,to:String, fresh:Boolean, depart:String="", onIssue:(RouteIssue)->Unit={}):Estimate? {
         if(from==to) return Estimate(0,listOf(Leg("walking","At checkpoint station",0)))
         val k=from to to
-        preferred[k]?.let { if(epochMillis()-it.first<120_000) return it.second }
-        val hit=cache[k]
+        if(depart.isBlank()) preferred[k]?.let { if(epochMillis()-it.first<120_000) return it.second }
+        val cacheKey=Triple(from,to,depart)
+        val hit=cache[cacheKey]
         if(!fresh && hit!=null && epochMillis()-hit.first<240_000) return hit.second
         return parallel.withPermit {
-            gate.acquire()
+            if(!gate.acquire()) { onIssue(RouteIssue.RATE_LIMIT);return@withPermit null }
             try {
-                var result=withTimeout(25000) { api.journey(from,to) }
+                var result=withTimeout(25000) { api.journey(from,to,depart=depart) }
                 if(walkLinks.any { (it.a.id==from && it.b.id==to) || (it.b.id==from && it.a.id==to) }) {
                     try {
-                        gate.acquire()
-                        val walk=withTimeout(15000) { api.journey(from,to,true) }
+                        if(!gate.acquire()) return@withPermit result
+                        val walk=withTimeout(15000) { api.journey(from,to,true,depart) }
                         if(walk.minutes<result.minutes) result=walk
                     } catch(e:TimeoutCancellationException) { }
                     catch(e:CancellationException) { throw e }
                     catch(_:Exception) { }
                 }
-                cache[k]=epochMillis() to result
+                cache[cacheKey]=epochMillis() to result
                 result
-            } catch(e:TimeoutCancellationException) { null }
+            } catch(e:TimeoutCancellationException) { onIssue(RouteIssue.TIMEOUT);null }
             catch(e:CancellationException) { throw e }
-            catch(_:Exception) { null }
+            catch(e:Exception) {
+                if(e is TransitHttpError && e.status==429) gate.backOff()
+                onIssue(issueFor(e));null
+            }
         }
     }
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,
-                      finish:Origin?, reserve:Int, forcedId:String?, publish:(LivePlan)->Unit) = coroutineScope {
+                      finish:Origin?, reserve:Int, forcedId:String?, simulationTime:String?=null,
+                      simulationBudget:Int?=null, publish:(LivePlan)->Unit) = coroutineScope {
         val points=all.filter { !it.done }.take(16)
         val n=points.size
         val travel=Array(n+1) { IntArray(n) { UNREACHABLE } }
@@ -73,9 +95,12 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         var checked=0
         var failed=0
         var forecastChecked=0
+        val issues=mutableMapOf<RouteIssue,Int>()
+        val record:(RouteIssue)->Unit={ issue -> issues[issue]=(issues[issue] ?: 0)+1 }
+        val departure=simulationTime.orEmpty()
         val total=n + n*(n-1) + if(finish==null) 0 else n+1
         suspend fun update():Plan {
-            val budget=((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
+            val budget=simulationBudget ?: ((deadline-epochMillis())/60000).toInt().coerceAtLeast(0)
             val matrix=Array(n+1) { travel[it].copyOf() }
             val ends=end?.copyOf()
             val p=withContext(Dispatchers.Default) {
@@ -83,18 +108,32 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     points.map { it.service }.toIntArray(),budget,buffer,ends,reserve,points.indexOfFirst { it.id==forcedId })
             }
             val legs=p.order.mapIndexed { index,i -> if(index==0) first[i] else routes[p.order[index-1]][i] }
-            publish(LivePlan(p,points,p.order.firstOrNull()?.let { first[it] },checked,total,failed,epochMillis(),legs,first.toList(),forecastChecked))
+            publish(LivePlan(p,points,p.order.firstOrNull()?.let { first[it] },checked,total,failed,epochMillis(),legs,first.toList(),forecastChecked,issues.toMap()))
             return p
         }
         var lastStart=epochMillis()
-        val starts=points.map { p -> async { route(origin.id,p.station,true) } }.awaitAll()
-        starts.forEachIndexed { i,e ->
-            checked++
-            if(e==null) failed++ else { first[i]=e;travel[n][i]=e.minutes }
+        for(batch in points.indices.chunked(4)) {
+            val starts=batch.map { i -> async { route(origin.id,points[i].station,true,departure,record) } }.awaitAll()
+            batch.forEachIndexed { k,i ->
+                checked++
+                val e=starts[k]
+                if(e==null) failed++ else { first[i]=e;travel[n][i]=e.minutes }
+            }
+            update()
+            if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
         }
         if(end!=null && finish!=null) {
-            val ends=(points.map { it.station }+origin.id).map { s -> async { route(s,finish.id,false) } }.awaitAll()
-            ends.forEachIndexed { i,e -> checked++; if(e==null) failed++ else end[i]=e.minutes }
+            val sources=points.map { it.station }+origin.id
+            for(batch in sources.indices.chunked(4)) {
+                val ends=batch.map { i -> async { route(sources[i],finish.id,false,departure,record) } }.awaitAll()
+                batch.forEachIndexed { k,i ->
+                    checked++
+                    val e=ends[k]
+                    if(e==null) failed++ else end[i]=e.minutes
+                }
+                update()
+                if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
+            }
         }
         update()
         val rows=points.indices.sortedByDescending { i ->
@@ -121,18 +160,19 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             rows.map { i -> i to neighbours.getValue(i)[rank] }
         }
         for(batch in edges.chunked(12)) {
-            val estimates=batch.map { (i,j) -> async { route(points[i].station,points[j].station,false) } }.awaitAll()
+            val estimates=batch.map { (i,j) -> async { route(points[i].station,points[j].station,false,departure,record) } }.awaitAll()
             batch.forEachIndexed { k,(i,j) ->
                 checked++
                 val e=estimates[k]
                 if(e==null) failed++ else { travel[i][j]=e.minutes;routes[i][j]=e }
             }
-            if(epochMillis()-lastStart>=90_000) {
-                val fresh=points.map { p -> async { route(origin.id,p.station,true) } }.awaitAll()
+            if(simulationTime==null && epochMillis()-lastStart>=90_000) {
+                val fresh=points.map { p -> async { route(origin.id,p.station,true,departure,record) } }.awaitAll()
                 fresh.forEachIndexed { j,e -> first[j]=e;travel[n][j]=e?.minutes ?: UNREACHABLE }
                 lastStart=epochMillis()
             }
             update()
+            if(RouteIssue.RATE_LIMIT in issues) return@coroutineScope
         }
         // Check the next few planned legs at their expected departure times.
         // A slower forecast raises the snapshot cost and triggers a new search.
@@ -145,11 +185,14 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             val depart=addLocalMinutes(arrival,points[previous].service+buffer)
             if(depart.isBlank()) break
             val forecast=parallel.withPermit {
-                gate.acquire()
+                if(!gate.acquire()) { record(RouteIssue.RATE_LIMIT);return@withPermit null }
                 try { withTimeout(25000) { api.journey(points[previous].station,points[i].station,depart=depart) } }
-                catch(e:TimeoutCancellationException) { null }
+                catch(e:TimeoutCancellationException) { record(RouteIssue.TIMEOUT);null }
                 catch(e:CancellationException) { throw e }
-                catch(_:Exception) { null }
+                catch(e:Exception) {
+                    if(e is TransitHttpError && e.status==429) gate.backOff()
+                    record(issueFor(e));null
+                }
             }
             if(forecast==null) { failed++;break }
             forecastChecked++
