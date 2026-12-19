@@ -468,55 +468,41 @@ private val shape=RoundedCornerShape(20.dp)
                         Text("Powered by the Transport for London Journey Planner API",color=muted,fontSize=11.sp)
                     }
                     1 -> {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            Glyph("list",mint,27.dp)
-                            Text("Checkpoints",fontSize=27.sp,fontWeight=FontWeight.Bold,color=ink)
-                        }
-                        Text("${points.count { it.done }}/${points.size} completed",color=mint,fontSize=14.sp,fontWeight=FontWeight.Bold)
-                        LinearProgressIndicator(progress={if(points.isEmpty()) 0f else points.count { it.done }.toFloat()/points.size},
-                            modifier=Modifier.fillMaxWidth(),color=mint)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            if(points.size<16) Action("Add checkpoint",{editing=null;dialog="edit"},true)
-                            Action("Import CSV",{dialog="csv"})
-                        }
+                        var showCompleted by remember { mutableStateOf(false) }
                         val location=remember(origin.id) { StationDistances.coordinates(origin.id) }
                         val distances=remember(location,points) {
-                            if(location==null) emptyMap() else points.associate { it.id to StationDistances.kilometres(location,StationNames.resolve(it.station,it.stationLabel)) }
+                            if(location==null) emptyMap() else points.associate {
+                                it.id to StationDistances.kilometres(location,StationNames.resolve(it.station,it.stationLabel))
+                            }
                         }
-                        val listed=remember(points,distances) {
-                            if(location==null) points else points.sortedBy { distances[it.id] ?: Double.POSITIVE_INFINITY }
+                        val areas=remember(points) { points.associate { it.id to CheckpointAreas.describe(it) } }
+                        val listed=remember(points,distances,showCompleted) {
+                            points.filter { showCompleted || !it.done }.sortedBy { distances[it.id] ?: Double.POSITIVE_INFINITY }
                         }
-                        Text(if(location==null) "Up to 16 active checkpoints per plan."
-                            else "Nearest first · straight-line distance from your last location",
-                            color=muted,fontSize=12.sp)
-                        listed.forEach { p ->
-                            Row(Modifier.fillMaxWidth().background(panel,shape).padding(12.dp),
-                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(34.dp).background((if(p.done) mint else sky).copy(alpha=.14f),RoundedCornerShape(10.dp)),
-                                    contentAlignment=Alignment.Center) {
-                                    Glyph(if(p.done) "check" else "pin",if(p.done) mint else sky,19.dp)
-                                }
-                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                    Text(p.name,color=ink,fontSize=16.sp,fontWeight=FontWeight.Bold)
-                                    Text(checkpointStation(p),color=muted,fontSize=12.sp,maxLines=1,
-                                        overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    distances[p.id]?.let { km ->
-                                        val distance=if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
-                                            else "${kotlin.math.round(km*10).toInt()/10.0} km"
-                                        Text(distance,color=sky,fontSize=12.sp)
-                                    }
-                                    PointBadge(p.points+p.bonus,p.done)
-                                    ExternalMapsButton(p)
-                                }
-                                IconButton(onClick={
-                                    if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
-                                    else {completing=p;dialog="complete"}
-                                },modifier=Modifier.size(48.dp)) {
-                                    Glyph(if(p.done) "route" else "check",mint,20.dp,if(p.done) "Undo completion" else "Mark done")
-                                }
-                                IconButton(onClick={editing=p;dialog="edit"},modifier=Modifier.size(48.dp)) {
-                                    Glyph("edit",muted,19.dp,"Edit checkpoint")
-                                }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Checkpoints",fontSize=22.sp,fontWeight=FontWeight.Bold,color=ink)
+                                Text("${points.count { it.done }}/${points.size} completed",color=mint,fontSize=12.sp)
+                            }
+                            if(points.size<16) TextButton(onClick={editing=null;dialog="edit"}) {Text("Add",color=lime)}
+                            TextButton(onClick={dialog="csv"}) {Text("Import",color=lime)}
+                        }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(location!=null) "Nearest first" else "Checkpoint list",
+                                color=muted,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            TextButton(onClick={showCompleted=!showCompleted}) {
+                                Text(if(showCompleted) "Hide completed" else "Show completed",color=lime,fontSize=12.sp)
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(14.dp))) {
+                            if(listed.isEmpty()) Text("No remaining checkpoints.",Modifier.padding(12.dp),color=muted)
+                            listed.forEachIndexed { index,p ->
+                                if(index>0) HorizontalDivider(color=raised)
+                                CompactCheckpointRow(p,areas[p.id].orEmpty(),distances[p.id],
+                                    onComplete={
+                                        if(p.done) points=points.map { if(it.id==p.id) it.copy(done=false) else it }
+                                        else { completing=p;dialog="complete" }
+                                    },onEdit={editing=p;dialog="edit"})
                             }
                         }
                     }
@@ -761,6 +747,45 @@ private val shape=RoundedCornerShape(20.dp)
                 text={Text("Your current checkpoint list and completion status will be replaced.",color=muted)},
                 confirmButton={TextButton(onClick={points=demo;dialog=""}) {Text("Replace",color=lime)}},
                 dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
+        }
+    }
+}
+
+@Composable private fun CompactCheckpointRow(
+    point:Checkpoint, area:String, distance:Double?, onComplete:()->Unit, onEdit:()->Unit
+) {
+    var menu by remember(point.id) { mutableStateOf(false) }
+    val uri=androidx.compose.ui.platform.LocalUriHandler.current
+    val pos=StationDistances.position(point.station,point.stationLabel)
+    val query=pos?.let { "${it.first},${it.second}" } ?: point.name+", London"
+    val distanceText=distance?.let { km ->
+        if(km<1) "${kotlin.math.round(km*1000).toInt()} m"
+        else "${kotlin.math.round(km*10).toInt()/10.0} km"
+    }
+    Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp,top=5.dp,bottom=5.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(point.name,color=if(point.done) muted else ink,fontSize=15.sp,fontWeight=FontWeight.Bold,
+                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(listOfNotNull(distanceText,area).joinToString(" · "),color=muted,fontSize=12.sp,
+                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        IconButton(onClick=onComplete,modifier=Modifier.size(44.dp)) {
+            Glyph(if(point.done) "route" else "check",mint,19.dp,if(point.done) "Undo completion" else "Record completion")
+        }
+        Box {
+            IconButton(onClick={menu=true},modifier=Modifier.size(44.dp)) {
+                Text("⋮",color=muted,fontSize=23.sp)
+            }
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                DropdownMenuItem(text={Text("Edit checkpoint")},onClick={menu=false;onEdit()})
+                DropdownMenuItem(text={Text("Open in Google Maps")},onClick={
+                    menu=false
+                    try { uri.openUri("https://www.google.com/maps/search/?api=1&query="+mapQueryEncode(query)) } catch (_:Exception) {}
+                })
+                Text(" ${point.points+point.bonus} pts · ${point.service} min task ",Modifier.padding(8.dp),
+                    color=muted,fontSize=12.sp)
+            }
         }
     }
 }
