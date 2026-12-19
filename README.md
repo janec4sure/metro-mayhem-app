@@ -44,8 +44,9 @@ The unavailable-estimates panel separates rate limits, missing journeys, invalid
 requests, timeouts, network errors and TfL service errors. Overnight service
 gaps can cause missing journeys. A rate limit pauses further requests and leaves
 a partial plan. Planning automatically retries after the cooldown, reusing
-successful estimates for up to ten minutes. Origin estimates expire after one
-minute. Replan also reuses valid estimates and respects the cooldown.
+successful estimates for up to ten minutes, provided their departure has not
+passed. Origin estimates expire after one minute or at departure expiry,
+whichever comes first. Simulation compares against the selected simulated time. Replan also reuses valid estimates and respects the cooldown.
 
 ### Planning and limitations
 

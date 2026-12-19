@@ -22,6 +22,11 @@ public class SimulationChecks {
         if(!SimulationKt.validSimulationTime("2024-02-29T23:59")) throw new AssertionError();
         if(!TravelHintsKt.addLocalMinutes("2024-02-29T23:55",10).equals("2024-03-01T00:05")) throw new AssertionError();
         if(LivePlannerKt.issueFor(new TransitHttpError(429))!=RouteIssue.RATE_LIMIT) throw new AssertionError();
+        var leg=new app.metromayhem.Leg("tube","Test",5,"2026-12-19T09:10:00","2026-12-19T09:15:00","","",false);
+        var estimate=new app.metromayhem.Estimate(5,java.util.List.of(leg));
+        if(!LivePlannerKt.departureValid(estimate,"2026-12-19T09:10") ||
+           LivePlannerKt.departureValid(estimate,"2026-12-19T09:11") ||
+           LivePlannerKt.departureValid(estimate,"2026-12-20T08:00")) throw new AssertionError("Departure expiry");
         System.out.println("Simulation calendar and failure classification checks passed.");
     }
 }

@@ -46,6 +46,12 @@ data class LivePlan(
     val issues:Map<RouteIssue,Int> = emptyMap()
 )
 
+/** Compare TfL local ISO timestamps at minute precision. Missing times retain TTL protection. */
+fun departureValid(estimate:Estimate, reference:String):Boolean {
+    val departure=estimate.legs.firstOrNull { it.departure.length>=16 }?.departure?.take(16) ?: return true
+    return reference.length<16 || departure>=reference.take(16)
+}
+
 /** Builds a directed travel snapshot progressively. Reuses recent inter-stop estimates. */
 class LivePlanner(private val api: Transit, keyed: Boolean) {
     private val gate=RateGate(if(keyed) 450 else 45)
@@ -58,12 +64,16 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     private suspend fun route(from:String,to:String, fresh:Boolean, depart:String="", onIssue:(RouteIssue)->Unit={}):Estimate? {
         if(from==to) return Estimate(0,listOf(Leg("walking","At checkpoint station",0)))
         val k=from to to
-        if(depart.isBlank()) preferred[k]?.let { if(epochMillis()-it.first<120_000) return it.second }
+        val reference=depart.ifBlank { londonNow() }
+        if(depart.isBlank()) preferred[k]?.let {
+            if(epochMillis()-it.first<120_000 && departureValid(it.second,reference)) return it.second
+        }
         val cacheKey=Triple(from,to,depart)
         val hit=cache[cacheKey]
         // Retry only missing or expired estimates. Origin journeys have a shorter TTL.
         val ttl=if(fresh) 60_000L else 600_000L
-        if(hit!=null && epochMillis()-hit.first<ttl) return hit.second
+        if(hit!=null && epochMillis()-hit.first<ttl && departureValid(hit.second,reference)) return hit.second
+        if(hit!=null) cache.remove(cacheKey)
         return parallel.withPermit {
             if(!gate.acquire()) { onIssue(RouteIssue.RATE_LIMIT);return@withPermit null }
             try {
