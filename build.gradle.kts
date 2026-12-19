@@ -33,8 +33,8 @@ android {
         applicationId = "app.metromayhem.race"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.1.0"
+        versionCode = 31
+        versionName = "2.1.1"
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
     sourceSets["main"].res.srcDir("src/androidMain/res")

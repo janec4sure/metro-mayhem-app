@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,7 +75,8 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         val (c,z)=fitMap(markers+extra,if(showPlan) planStart ?: here else here,size)
         centre=c;zoom=z
     }
-    LaunchedEffect(markers,here,planned,planStart,showPlan,size) {
+    // Keep the camera where the user left it as GPS fixes arrive.
+    LaunchedEffect(markers,planned,showPlan,size) {
         if(size.width>0 && size.height>0) fit()
     }
     val scale=2.0.pow(zoom).toFloat()
@@ -110,7 +113,7 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
             }
         }
     }
-    Box(modifier.background(Color(0xffdce5e9),RoundedCornerShape(12.dp))
+    Box(modifier.clipToBounds().background(Color(0xffdce5e9))
         .onSizeChanged { size=it }
         .pointerInput(Unit) {
             var accumulated=1f
@@ -193,8 +196,12 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
         val stopIndex=if(showPlan) proposed.indexOfFirst { it.checkpoint.id==selected } else -1
         if(chosen!=null) Column(Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=26.dp,end=8.dp)
             .background(Color.White,RoundedCornerShape(8.dp)).padding(10.dp)) {
-            Text((if(stopIndex>=0) "${stopIndex+1}. " else "")+chosen.name,
-                color=Color(0xff16303b),fontSize=14.sp,fontWeight=FontWeight.Bold)
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text((if(stopIndex>=0) "${stopIndex+1}. " else "")+chosen.name,
+                    Modifier.weight(1f),color=Color(0xff16303b),fontSize=14.sp,fontWeight=FontWeight.Bold)
+                Text("×",Modifier.clickable { selected=null }.padding(horizontal=10.dp,vertical=4.dp),
+                    color=Color(0xff16303b),fontSize=22.sp)
+            }
             if(stopIndex>=0) {
                 val estimate=proposed[stopIndex].estimate
                 val modes=estimate.legs.map { it.mode }.distinct().joinToString(" + ") {
@@ -206,13 +213,15 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
             Text("${chosen.radiusMetres} m radius",color=Color(0xff45606c),fontSize=11.sp)
         }
         if(keys.isNotEmpty() && keys.all { failures[it]==true }) {
-            Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.White,RoundedCornerShape(6.dp)),
+            Row(Modifier.align(Alignment.BottomStart).padding(start=8.dp,bottom=24.dp).background(Color.White,RoundedCornerShape(6.dp)),
                 verticalAlignment=Alignment.CenterVertically) {
                 Text("Street map unavailable",Modifier.padding(start=8.dp),color=Color(0xff16303b),fontSize=12.sp)
                 TextButton(onClick={ retry++ }) { Text("Retry") }
             }
         }
-        Text("© OpenStreetMap contributors",Modifier.align(Alignment.BottomEnd).background(Color.White).padding(3.dp),
+        val uri=androidx.compose.ui.platform.LocalUriHandler.current
+        Text("© OpenStreetMap contributors",Modifier.align(Alignment.BottomEnd).background(Color.White)
+            .clickable { try { uri.openUri("https://www.openstreetmap.org/copyright") } catch (_:Exception) {} }.padding(3.dp),
             color=Color(0xff16303b),fontSize=9.sp)
     }
 }

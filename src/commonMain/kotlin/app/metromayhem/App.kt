@@ -170,7 +170,7 @@ private val shape=RoundedCornerShape(20.dp)
     }
     MaterialTheme(colorScheme=darkColorScheme(primary=lime,background=bg,surface=panel,onBackground=ink,onSurface=ink)) {
         Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
+            if(tab!=2) Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp), verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(42.dp).background(lime,RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center) {
                     Glyph("metro",bg,27.dp)
                 }
@@ -181,8 +181,10 @@ private val shape=RoundedCornerShape(20.dp)
                 }
                 IconButton(onClick={ dialog="settings" }) { Glyph("settings",muted,24.dp,"Race settings") }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp),
-                verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            val scroll=rememberScrollState()
+            Column((if(tab==2) Modifier.weight(1f).fillMaxWidth()
+                else Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal=20.dp,vertical=8.dp)),
+                verticalArrangement=Arrangement.spacedBy(if(tab==2) 0.dp else 14.dp)) {
                 when(tab) {
                     0 -> {
                         if(simTime!=null) {
@@ -489,31 +491,30 @@ private val shape=RoundedCornerShape(20.dp)
                     2 -> {
                         var showDone by remember { mutableStateOf(false) }
                         var showPlan by remember { mutableStateOf(true) }
-                        Label("CHECKPOINT MAP",lime)
-                        Text("Map",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=ink)
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(showDone,{showDone=it})
-                            Text("Show completed checkpoints",color=muted)
-                        }
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(showPlan,{showPlan=it})
-                            Text("Show proposed route",color=muted)
-                        }
+                        var options by remember { mutableStateOf(false) }
                         val visible=points.filter { showDone || !it.done }
                         val unmapped=visible.count { StationDistances.position(it.station,it.stationLabel)==null }
-                        CheckpointMap(visible,origin,Modifier.fillMaxWidth().height(510.dp),
-                            feasible,planningOrigin,arrivalMinutes,showPlan)
-                        if(showPlan) Text(if(feasible.isEmpty()) "No proposed route yet."
-                            else "Numbered stops follow the plan. Dashed lines are approximate connections, not journey paths. Tap a stop for details.",
-                            color=muted,fontSize=12.sp)
-                        val mapUri=androidx.compose.ui.platform.LocalUriHandler.current
-                        TextButton(onClick={ try { mapUri.openUri("https://www.openstreetmap.org/copyright") } catch (_:Exception) {} }) {
-                            Text("OpenStreetMap attribution",color=lime)
+                        Box(Modifier.fillMaxSize()) {
+                            CheckpointMap(visible,origin,Modifier.fillMaxSize(),
+                                feasible,planningOrigin,arrivalMinutes,showPlan)
+                            Box(Modifier.align(Alignment.TopStart).padding(10.dp)) {
+                                FilledTonalButton(onClick={options=true},
+                                    colors=ButtonDefaults.filledTonalButtonColors(containerColor=Color.White,contentColor=Color(0xff16303b))) {
+                                    Text("Map  ⋮",fontWeight=FontWeight.Bold)
+                                }
+                                DropdownMenu(expanded=options,onDismissRequest={options=false},
+                                    modifier=Modifier.background(panel)) {
+                                    DropdownMenuItem(text={Text("Show proposed route",color=ink)},
+                                        leadingIcon={Checkbox(showPlan,onCheckedChange=null)},onClick={showPlan=!showPlan})
+                                    DropdownMenuItem(text={Text("Show completed stops",color=ink)},
+                                        leadingIcon={Checkbox(showDone,onCheckedChange=null)},onClick={showDone=!showDone})
+                                    DropdownMenuItem(text={Text("Map legend",color=ink)},onClick={options=false;dialog="mapLegend"})
+                                }
+                            }
+                            if(unmapped>0) Text("$unmapped stops lack coordinates",
+                                Modifier.align(Alignment.CenterStart).padding(8.dp).background(Color.White,RoundedCornerShape(8.dp)).padding(8.dp),
+                                color=Color(0xff16303b),fontSize=11.sp)
                         }
-                        Text("Circles show the configured checkpoint radius. The default is an estimate of 100 m.",
-                            color=muted,fontSize=12.sp)
-                        if(unmapped>0) Text("$unmapped checkpoint(s) have no known coordinates. Edit their location to show them on the map.",
-                            color=gold,fontSize=12.sp)
                     }
                     3 -> {
                         Label("RACE CONTROL",lime)
@@ -583,6 +584,10 @@ private val shape=RoundedCornerShape(20.dp)
             }
         }
         when(dialog) {
+            "mapLegend" -> AlertDialog(onDismissRequest={dialog=""},containerColor=panel,
+                title={Text("Map legend",color=ink)},
+                text={Text("Numbered stops follow the proposed plan. Dashed lines connect stops approximately. Green circles show checkpoint radii. The blue dot shows your location. Tap a stop for details.",color=muted)},
+                confirmButton={TextButton(onClick={dialog=""}) {Text("Done",color=lime)}})
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
                 onDismiss={dialog=""},onStart={time,remaining ->
