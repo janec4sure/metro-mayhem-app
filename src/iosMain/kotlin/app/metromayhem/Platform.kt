@@ -73,7 +73,7 @@ actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
         var top=root
         while(top?.presentedViewController!=null) top=top?.presentedViewController
         top?.presentViewController(picker,animated=true,completion=null)
-    }) { Text("Choose CSV file") }
+    }) { Text("Choose text or CSV file") }
 }
 
 private class TrackingDelegate(val found:(Origin)->Unit): NSObject(), CLLocationManagerDelegateProtocol {

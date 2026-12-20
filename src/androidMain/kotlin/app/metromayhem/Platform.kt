@@ -64,7 +64,7 @@ actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
             } catch (_:Exception) { onError("Could not read this file.") }
         }
     }
-    OutlinedButton(onClick={launcher.launch(arrayOf("text/*","application/csv","application/octet-stream"))}) { Text("Choose CSV file") }
+    OutlinedButton(onClick={launcher.launch(arrayOf("text/*","application/csv","application/octet-stream"))}) { Text("Choose text or CSV file") }
 }
 
 @Composable

@@ -22,3 +22,27 @@ subscription-key. Check the subscription in the TfL portal for its quota.
 The temporary comparison and response capture have been removed from the
 app. Avoid repeated authentication probes during a cooldown. No credentials,
 IP addresses or raw response bodies are retained in this document.
+
+## Controlled multi-egress test
+
+`tools/test-tfl-egress.py` sends a bounded, globally paced subscription test
+through HTTP CONNECT proxies you operate or are authorized to use. Each proxy
+must have its own public outbound IP if the goal is to compare IPs. The tool
+round-robins slots and stops on any error, including 429. It never retries a
+blocked request through another proxy. It does not provision servers or verify
+their public IPs. A successful test alone cannot identify the limiter.
+
+Create a private file outside the repository with one `http://host:port`
+proxy URL per line. Optional proxy credentials can be included in the URL.
+Use `direct` for the current connection. Protect the file and do not commit it.
+Set `TFL_SUBSCRIPTION_KEY` in your shell environment. The default is a dry run.
+
+```sh
+python3 tools/test-tfl-egress.py --proxies-file /private/tmp/tfl-proxies --count 10 --rpm 60
+python3 tools/test-tfl-egress.py --proxies-file /private/tmp/tfl-proxies --count 10 --rpm 60 --run
+```
+
+Add `--journey-from ID --journey-to ID` to test Journey instead of Modes.
+Use a small test first. Increase the rate only within your subscription and
+TfL's permitted usage. A 500-request run is not necessary to establish that
+a key is recognized. Proxy operators can see the destination host and timing.

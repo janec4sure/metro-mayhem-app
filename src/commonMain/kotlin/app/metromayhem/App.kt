@@ -94,6 +94,8 @@ private val shape=RoundedCornerShape(20.dp)
     var retryAt by remember { mutableStateOf(0L) }
     var searchError by remember { mutableStateOf(false) }
     val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
+    var testingTfl by remember { mutableStateOf(false) }
+    var testCooldown by remember { mutableLongStateOf(0L) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
     val requestQueue by planner.queue.collectAsState()
     SideEffect {
@@ -129,7 +131,8 @@ private val shape=RoundedCornerShape(20.dp)
             }.toSet()
         }
     }
-    LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,walkingSpeed,forced,refresh,planner,simTime,simRemaining) {
+    LaunchedEffect(points,planningOrigin,activeCommitment,commitmentReady,deadline,finish,buffer,reserve,walkingSpeed,forced,refresh,planner,simTime,simRemaining,testingTfl,testCooldown) {
+        if(testingTfl || testCooldown>epochMillis()) return@LaunchedEffect
         val context=listOf(points,planningOrigin,activeCommitment,deadline,finish,buffer,reserve,walkingSpeed,forced,planner,simTime,simRemaining)
         val previous=live?.takeIf { planContext==context && it.plan.order.isNotEmpty() }
         retainedPlan=false
@@ -171,6 +174,12 @@ private val shape=RoundedCornerShape(20.dp)
         }
         finally { busy=false }
     }
+    LaunchedEffect(testCooldown) {
+        if(testCooldown>0) {
+            delay((testCooldown-epochMillis()).coerceAtLeast(0))
+            testCooldown=0L
+        }
+    }
     LaunchedEffect(Unit) { while(true) { delay(120000); if(!busy && simTime==null) refresh++ } }
     LaunchedEffect(live,busy,planner) {
         retryAt=0L
@@ -204,6 +213,7 @@ private val shape=RoundedCornerShape(20.dp)
                 verticalArrangement=Arrangement.spacedBy(if(tab==2) 0.dp else 14.dp)) {
                 when(tab) {
                     0 -> {
+                        if(testCooldown>now) Text("TfL test cooldown · planning resumes in ${(testCooldown-now+999)/1000}s",color=amber)
                         if(simTime!=null) {
                             Text("SIMULATION · Changes are temporary",color=violet,fontWeight=FontWeight.Bold)
                             SimulationBar(simTime,onStart={dialog="simulation"},onExit={exitSimulation()},
@@ -645,6 +655,7 @@ private val shape=RoundedCornerShape(20.dp)
                             Text("Automatic tries the subscription parameter first and switches to app_key only if TfL rejects the key.",color=muted,fontSize=12.sp)
                             Action("Configure keys",{dialog="key"})
                             Action("Check TfL connection",{dialog="checkTfl"})
+                            Action("Rate-limit test",{dialog="rateTest"})
                             ConnectionDetails(api,backupKey.isNotBlank())
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
                         }
@@ -725,6 +736,9 @@ private val shape=RoundedCornerShape(20.dp)
                     }) {Text("Confirm done",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
             }
+            "rateTest" -> TflRateTestDialog(key,auth,
+                maxOf(testCooldown,api.stats.value.cooldowns.values.maxOrNull() ?: 0L),
+                onRunning={testingTfl=it},onCooldown={testCooldown=maxOf(testCooldown,it)},onClose={dialog=""})
             "checkTfl" -> {
                 var result by remember { mutableStateOf("Checking TfL…") }
                 LaunchedEffect(key,auth) {
