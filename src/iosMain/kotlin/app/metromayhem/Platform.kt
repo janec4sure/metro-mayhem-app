@@ -11,8 +11,6 @@ import androidx.compose.material3.*
 
 actual fun readStore(): String? = NSUserDefaults.standardUserDefaults.stringForKey("race")
 actual fun writeStore(value: String) { NSUserDefaults.standardUserDefaults.setObject(value,forKey="race") }
-actual fun readTflDiagnostics():String? = NSUserDefaults.standardUserDefaults.stringForKey("tfl_diagnostics")
-actual fun writeTflDiagnostics(value:String) { NSUserDefaults.standardUserDefaults.setObject(value,forKey="tfl_diagnostics") }
 actual fun epochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 actual fun platformName() = "iOS"
 
@@ -46,7 +44,10 @@ actual fun LocationAction(onLocation: (Origin) -> Unit, onError: (String) -> Uni
     val locator=remember { Locator(onLocation,onError) }
     OutlinedButton(onClick={locator.start()}) { Text("Use GPS") }
 }
-fun MainViewController() = androidx.compose.ui.window.ComposeUIViewController { RaceApp() }
+fun MainViewController() = androidx.compose.ui.window.ComposeUIViewController {
+    LaunchedEffect(Unit) { NSUserDefaults.standardUserDefaults.removeObjectForKey("tfl_diagnostics") }
+    RaceApp()
+}
 
 private class CsvDelegate(val read:(String)->Unit,val fail:(String)->Unit):
     NSObject(), platform.UIKit.UIDocumentPickerDelegateProtocol {
