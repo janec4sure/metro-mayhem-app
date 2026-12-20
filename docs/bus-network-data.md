@@ -28,3 +28,11 @@ new pattern adds a fixed five-minute wait. Search results are capped at 90
 minutes and cached for the current checkpoint set and walking speed. The
 bus, rail and walking estimates guide which TfL requests to make. TfL supplies
 the journey estimates used by the final solver.
+
+## Multimodal search
+
+The local search also traverses rail links and walking transfers between bus
+and rail stops within 400 m. Boarding adds five minutes for a bus pattern or
+three minutes for rail. Rail links aggregate lines at stations, so the model
+does not include line-specific interchange times. The search is capped at
+90 minutes and remains a heuristic for TfL verification.

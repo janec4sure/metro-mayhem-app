@@ -16,7 +16,16 @@ public class BusGraphChecks {
         for(double[] p:coords) positions.add(new Pair<>(p[0],p[1]));
         long start=System.nanoTime();
         int[][] costs=BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
-            (scope,cont) -> LondonBusGraph.INSTANCE.estimates(positions,48,cont));
+            (scope,cont) -> LondonBusGraph.INSTANCE.estimates(positions,48,true,cont));
+        long mixedTime=System.nanoTime()-start;
+        int[][] busOnly=BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+            (scope,cont) -> LondonBusGraph.INSTANCE.estimates(positions,48,false,cont));
+        int[][] rail=app.metromayhem.LondonRailGraph.INSTANCE.coordinateEstimates(positions,48);
+        int improvements=0;
+        for(int i=0;i<costs.length;i++) for(int j=0;j<costs.length;j++) if(i!=j) {
+            if(costs[i][j]>busOnly[i][j]) throw new AssertionError("Unified search lost a bus path");
+            if(costs[i][j]<Math.min(busOnly[i][j],rail[i][j])) improvements++;
+        }
         int reachable=0;
         for(int i=0;i<costs.length;i++) for(int j=0;j<costs.length;j++)
             if(i!=j && costs[i][j]<PlannerKt.UNREACHABLE) {
@@ -24,7 +33,7 @@ public class BusGraphChecks {
                 reachable++;
             }
         if(reachable<100) throw new AssertionError("Insufficient bus coverage: "+reachable);
-        System.out.printf("Bus graph: %d directed checkpoint pairs in %.2fs%n",
-            reachable,(System.nanoTime()-start)/1e9);
+        System.out.printf("Multimodal graph: %d reachable pairs, %d mixed improvements in %.2fs%n",
+            reachable,improvements,mixedTime/1e9);
     }
 }

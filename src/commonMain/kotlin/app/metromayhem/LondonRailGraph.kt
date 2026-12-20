@@ -1084,6 +1084,13 @@ object LondonRailGraph {
         result
     }
 
+    internal data class RailNode(val position:Pair<Double,Double>?,val links:List<Pair<Int,Int>>)
+    internal val transferNodes:List<RailNode> by lazy {
+        val positions=MutableList<Pair<Double,Double>?>(links.size) { null }
+        for((id,node) in index) if(positions[node]==null) positions[node]=StationDistances.position(id)
+        links.indices.map { RailNode(positions[it],links[it]) }
+    }
+
     /**
      * Estimate checkpoint-to-checkpoint times using walking access to nearby rail
      * stations. Multiple stations are considered at each end. These costs only

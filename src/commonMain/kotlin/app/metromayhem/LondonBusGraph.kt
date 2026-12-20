@@ -72,21 +72,49 @@ object LondonBusGraph {
     private fun stopOf(key:Long)=(key shr 32).toInt()
     private fun routeOf(key:Long)=((key and 0xffffffffL)-1).toInt()
 
-    suspend fun estimates(positions:List<Pair<Double,Double>?>,walkingSpeed:Int):Array<IntArray> {
+    private data class Transfer(val node:Int,val metres:Double)
+    private val railTransfers:Pair<List<List<Transfer>>,List<List<Transfer>>> by lazy {
+        val rail=LondonRailGraph.transferNodes
+        val fromRail=List(rail.size) { mutableListOf<Transfer>() }
+        val fromBus=List(stops.size) { mutableListOf<Transfer>() }
+        rail.forEachIndexed { r,node ->
+            val p=node.position ?: return@forEachIndexed
+            for((b,d) in nearby(p.first,p.second,400.0)) {
+                fromRail[r].add(Transfer(b,d))
+                fromBus[b].add(Transfer(r,d))
+            }
+        }
+        fromRail to fromBus
+    }
+
+    /** Shared bus/rail search. Transfers use approximate walking distance. */
+    suspend fun estimates(positions:List<Pair<Double,Double>?>,walkingSpeed:Int,includeRail:Boolean=true):Array<IntArray> {
         val n=positions.size
         val result=Array(n) { IntArray(n) { UNREACHABLE } }
         if(stops.isEmpty()) return result
         val speed=walkingSpeed.coerceIn(20,90)/10.0/3.6
         fun walkSeconds(metres:Double)=ceil(metres*1.25/speed).toInt()
-        val access=positions.map { p -> p?.let { nearby(it.first,it.second,650.0) }.orEmpty() }
+        val busCount=stops.size
+        val rail=if(includeRail) LondonRailGraph.transferNodes else emptyList()
+        val railRoute=Int.MAX_VALUE
+        val busAccess=positions.map { p -> p?.let { nearby(it.first,it.second,650.0) }.orEmpty() }
+        val access=positions.mapIndexed { i,p ->
+            val nodes=busAccess[i].toMutableList()
+            if(p!=null) rail.forEachIndexed { r,node ->
+                val q=node.position ?: return@forEachIndexed
+                val d=StationDistances.distanceBetween(p,q)*1000
+                if(d<=1000) nodes.add((busCount+r) to d)
+            }
+            nodes
+        }
         // Limit transfers to a short walk between stops. Boarding adds an estimated wait.
         val transfers=mutableMapOf<Int,List<Pair<Int,Double>>>()
         for(i in positions.indices) {
             currentCoroutineContext().ensureActive()
             if(access[i].isEmpty()) continue
             val dist=mutableMapOf<Long,Int>()
-            val bestStop=IntArray(stops.size) { Int.MAX_VALUE }
-            val transferred=BooleanArray(stops.size)
+            val bestStop=IntArray(busCount+rail.size) { Int.MAX_VALUE }
+            val transferred=BooleanArray(busCount+rail.size)
             val heap=Heap()
             fun offer(stop:Int,route:Int,t:Int) {
                 if(t>5400) return
@@ -101,17 +129,30 @@ object LondonBusGraph {
                 if(dist[v.key]!=v.seconds) continue
                 val stop=stopOf(v.key); val route=routeOf(v.key)
                 if(v.seconds<bestStop[stop]) bestStop[stop]=v.seconds
-                for(edge in arcs[stop]) {
-                    val wait=if(route==edge.route) 0 else 300
-                    offer(edge.to,edge.route,v.seconds+edge.seconds+wait)
-                }
-                if(route>=0 && !transferred[stop]) {
-                    transferred[stop]=true
-                    val nearbyStops=transfers.getOrPut(stop) {
-                        val s=stops[stop]
-                        nearby(s.lat,s.lon,180.0).filter { it.first!=stop }
+                if(stop>=busCount) {
+                    val r=stop-busCount
+                    val board=if(route==railRoute) 0 else 180
+                    for((next,minutes) in rail[r].links)
+                        offer(busCount+next,railRoute,v.seconds+board+minutes*60)
+                    if(route==railRoute && !transferred[stop]) {
+                        transferred[stop]=true
+                        for(t in railTransfers.first[r]) offer(t.node,-1,v.seconds+walkSeconds(t.metres))
                     }
-                    for((other,d) in nearbyStops) offer(other,-1,v.seconds+walkSeconds(d))
+                } else {
+                    for(edge in arcs[stop]) {
+                        val wait=if(route==edge.route) 0 else 300
+                        offer(edge.to,edge.route,v.seconds+edge.seconds+wait)
+                    }
+                    if(route>=0 && !transferred[stop]) {
+                        transferred[stop]=true
+                        val nearbyStops=transfers.getOrPut(stop) {
+                            val s=stops[stop]
+                            nearby(s.lat,s.lon,180.0).filter { it.first!=stop }
+                        }
+                        for((other,d) in nearbyStops) offer(other,-1,v.seconds+walkSeconds(d))
+                        if(includeRail) for(t in railTransfers.second[stop])
+                            offer(busCount+t.node,-1,v.seconds+walkSeconds(t.metres))
+                    }
                 }
             }
             for(j in positions.indices) if(i!=j) {
