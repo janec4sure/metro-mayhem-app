@@ -63,7 +63,7 @@ fun readCsv(input:String):List<CsvPoint> {
     }
 }
 
-@Composable expect fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit)
+@Composable expect fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit,label:String="Choose text or CSV file")
 
 @Composable fun CsvDialog(api:Transit,existingCount:Int,onDismiss:()->Unit,onImport:(List<Checkpoint>,Boolean)->Unit) {
     var input by remember { mutableStateOf("name,station,points,bonus,service_minutes\n") }

@@ -50,7 +50,10 @@ a key is recognized. Proxy operators can see the destination host and timing.
 ## In-app proxy routing
 
 Settings → TfL connection → Configure TfL proxies accepts the Webshare
-IP:port:username:password text list. Enabling it routes TfL requests through
+IP:port:username:password text file. Selecting a file validates its entries.
+Enable or disable routing independently of the saved session list. The test
+uses the configured list even when normal proxy routing is disabled.
+Enabling it routes TfL requests through
 the configured endpoints for the current app session. The list is held in
 memory and must be imported again after restarting the app. Map tiles and
 other services are unaffected.

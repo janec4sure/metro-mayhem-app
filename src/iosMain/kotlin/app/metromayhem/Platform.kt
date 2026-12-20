@@ -62,7 +62,7 @@ private class CsvDelegate(val read:(String)->Unit,val fail:(String)->Unit):
     }
 }
 @Composable
-actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
+actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit,label:String) {
     val delegate=remember { CsvDelegate(onRead,onError) }
     OutlinedButton(onClick={
         val picker=platform.UIKit.UIDocumentPickerViewController(
@@ -73,7 +73,7 @@ actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
         var top=root
         while(top?.presentedViewController!=null) top=top?.presentedViewController
         top?.presentViewController(picker,animated=true,completion=null)
-    }) { Text("Choose text or CSV file") }
+    }) { Text(label) }
 }
 
 private class TrackingDelegate(val found:(Origin)->Unit): NSObject(), CLLocationManagerDelegateProtocol {

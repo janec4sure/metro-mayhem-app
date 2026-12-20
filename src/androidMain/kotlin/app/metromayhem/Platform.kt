@@ -53,7 +53,7 @@ actual fun LocationAction(onLocation: (Origin) -> Unit, onError: (String) -> Uni
 }
 
 @Composable
-actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
+actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit,label:String) {
     val context=LocalContext.current
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) {
@@ -64,7 +64,7 @@ actual fun CsvFileAction(onRead:(String)->Unit,onError:(String)->Unit) {
             } catch (_:Exception) { onError("Could not read this file.") }
         }
     }
-    OutlinedButton(onClick={launcher.launch(arrayOf("text/*","application/csv","application/octet-stream"))}) { Text("Choose text or CSV file") }
+    OutlinedButton(onClick={launcher.launch(arrayOf("text/*","application/csv","application/octet-stream"))}) { Text(label) }
 }
 
 @Composable

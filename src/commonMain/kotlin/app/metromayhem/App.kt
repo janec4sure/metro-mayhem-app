@@ -748,7 +748,8 @@ private val shape=RoundedCornerShape(20.dp)
                 onClose={dialog=""})
             "rateTest" -> TflRateTestDialog(key,auth,
                 maxOf(testCooldown,api.stats.value.cooldowns.values.maxOrNull() ?: 0L),tflProxies,
-                onRunning={testingTfl=it},onCooldown={testCooldown=maxOf(testCooldown,it)},onClose={dialog=""})
+                onRunning={testingTfl=it},onCooldown={testCooldown=maxOf(testCooldown,it)},onClose={dialog=""},
+                onConfigure={dialog="proxySettings"})
             "checkTfl" -> {
                 var result by remember { mutableStateOf("Checking TfL…") }
                 LaunchedEffect(key,auth) {

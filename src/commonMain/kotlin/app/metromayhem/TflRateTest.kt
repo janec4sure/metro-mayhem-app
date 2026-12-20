@@ -7,7 +7,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
 import io.ktor.http.URLBuilder
 import kotlinx.coroutines.*
@@ -51,9 +50,8 @@ fun parseTestProxies(input:String):List<TestProxy>? {
 data class ProbeCount(val ok:Int=0,val limited:Int=0,val failed:Int=0)
 
 @Composable
-fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:List<TestProxy>,
-                      onRunning:(Boolean)->Unit,onCooldown:(Long)->Unit,onClose:()->Unit) {
-    var input by remember { mutableStateOf(formatTestProxies(initialProxies)) }
+fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,proxies:List<TestProxy>,
+                      onRunning:(Boolean)->Unit,onCooldown:(Long)->Unit,onClose:()->Unit,onConfigure:()->Unit) {
     var target by remember { mutableIntStateOf(300) }
     var journey by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
@@ -65,7 +63,6 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:
     var job by remember { mutableStateOf<Job?>(null) }
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit) { while(true) { clock=epochMillis();delay(1000) } }
-    val proxies=remember(input) { parseTestProxies(input) }
     val total=counts.values.sumOf { it.ok+it.limited+it.failed }
     val ok=counts.values.sumOf { it.ok }
     val limited=counts.values.sumOf { it.limited }
@@ -73,7 +70,8 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:
     val elapsed=if(started==0L) 0L else ((if(ended>0) ended else clock)-started).coerceAtLeast(0)
     val rpm=if(elapsed==0L) 0 else (total*60000L/maxOf(60000L,elapsed)).toInt()
     fun start() {
-        val list=proxies ?: return
+        val list=proxies
+        if(list.isEmpty()) return
         counts=emptyMap();status="Running";started=epochMillis();ended=0L;running=true;onRunning(true)
         job=scope.launch {
             try {
@@ -141,12 +139,8 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(!supportsTflProxyTest) Text("Proxy testing is unavailable on this platform.")
             else {
-                Text("Paste the Webshare list as IP:port:username:password, one per line. It is kept only while this dialog is open.")
-                OutlinedTextField(input,{input=it},label={Text("Private proxy list")},minLines=2,maxLines=4,
-                    visualTransformation=PasswordVisualTransformation(),enabled=!running)
-                CsvFileAction({if(!running) input=it},{status=it})
-                Text("HTTP proxy credentials are sent to the proxy provider. TfL traffic uses HTTPS.")
-                Text(if(proxies==null) "No valid proxy list" else "${proxies.size} proxy endpoints ready")
+                Text(if(proxies.isEmpty()) "No proxies configured." else "${proxies.size} configured proxy endpoints.")
+                if(proxies.isEmpty()) TextButton(onClick=onConfigure) { Text("Configure proxies") }
                 Text("Target requests per minute")
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf(30,100,300).forEach { n ->
@@ -174,7 +168,7 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:
         }},
         confirmButton={
             if(running) TextButton(onClick={job?.cancel()}) { Text("Stop") }
-            else TextButton(enabled=supportsTflProxyTest && key.isNotBlank() && proxies!=null && cooldownUntil<=clock,
+            else TextButton(enabled=supportsTflProxyTest && key.isNotBlank() && proxies.isNotEmpty() && cooldownUntil<=clock,
                 onClick={start()}) { Text("Run test") }
         },
         dismissButton={TextButton(enabled=!running,onClick=onClose) { Text("Close") }})
@@ -182,31 +176,43 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:
 
 private fun Map<Int,ProbeCount>.toSortedMapCompat()=entries.sortedBy { it.key }
 
-fun formatTestProxies(proxies:List<TestProxy>) =
-    proxies.joinToString("\n") { "${it.host}:${it.port}:${it.username}:${it.password}" }
-
 @Composable
 fun TflProxySettingsDialog(proxies:List<TestProxy>,enabled:Boolean,
                            onApply:(List<TestProxy>,Boolean)->Unit,onClose:()->Unit) {
-    var input by remember { mutableStateOf(formatTestProxies(proxies)) }
-    var error by remember { mutableStateOf("") }
-    val parsed=remember(input) { parseTestProxies(input) }
+    var validated by remember { mutableStateOf(proxies) }
+    var pendingFile by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest=onClose,containerColor=androidx.compose.ui.graphics.Color(0xff192633),
         title={Text("TfL proxy routing")},
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(if(enabled) "Proxy routing is enabled for this session." else "Direct connections are enabled.")
-            Text("Import your Webshare list or paste IP:port:username:password, one per line.")
-            OutlinedTextField(input,{input=it;error=""},label={Text("Private proxy list")},minLines=2,maxLines=4,
-                visualTransformation=PasswordVisualTransformation())
-            CsvFileAction({input=it;error=""},{error=it})
-            Text(if(parsed==null) "No valid proxy list" else "${parsed.size} endpoints ready")
-            Text("TfL requests will rotate across these proxies. A 429 pauses all proxy requests. The list stays in memory for this app session.")
-            Text("The proxy provider receives proxy credentials and sees the TfL host. TfL traffic remains protected by HTTPS.")
-            if(error.isNotBlank()) Text(error)
+            Text(if(enabled) "Proxy routing is enabled." else "Direct connections are enabled.")
+            Text("Select a Webshare text file to validate its proxy entries.")
+            CsvFileAction({content ->
+                pendingFile=content
+                validated=emptyList()
+                message="File selected. Validate its format before applying."
+            },{pendingFile=null;validated=emptyList();message=it},"Select proxy file")
+            if(pendingFile!=null) TextButton(onClick={
+                val parsed=parseTestProxies(pendingFile.orEmpty())
+                if(parsed==null) {
+                    validated=emptyList()
+                    message="Invalid proxy file. Use IP:port:username:password, one per line."
+                } else {
+                    validated=parsed
+                    pendingFile=null
+                    message="Format validated · ${parsed.size} endpoints. Apply to save."
+                }
+            }) { Text("Validate file") }
+            Text(if(validated.isEmpty()) "No validated proxy list." else "${validated.size} validated endpoints.")
+            if(message.isNotBlank()) Text(message)
+            Text("Validation checks the file format. Use the rate-limit test to check connectivity. The list stays in memory for this session.")
+            Text("A 429 pauses all proxy requests. The proxy provider sees the TfL host and proxy credentials.")
         }},
-        confirmButton={TextButton(enabled=parsed!=null,onClick={onApply(parsed ?: emptyList(),true)}) { Text("Enable proxies") }},
-        dismissButton={Row {
-            TextButton(onClick={onApply(emptyList(),false)}) { Text("Use direct") }
-            TextButton(onClick=onClose) { Text("Cancel") }
+        confirmButton={TextButton(enabled=validated.isNotEmpty(),
+            onClick={onApply(validated,true)}) { Text(if(enabled) "Apply enabled" else "Enable") }},
+        dismissButton={Column {
+            if(!enabled) TextButton(enabled=validated.isNotEmpty(),onClick={onApply(validated,false)}) { Text("Save disabled") }
+            if(enabled) TextButton(onClick={onApply(proxies,false)}) { Text("Disable") }
+            TextButton(onClick=onClose) { Text("Close") }
         }})
 }
