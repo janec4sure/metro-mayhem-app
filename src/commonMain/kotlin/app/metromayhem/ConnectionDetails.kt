@@ -8,9 +8,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 
 @Composable fun ConnectionDetails(api:Transit,hasBackup:Boolean) {
     val stats by api.stats.collectAsState()
+    val reports by api.diagnostics.reports.collectAsState()
+    val scope=rememberCoroutineScope()
+    val clipboard=LocalClipboardManager.current
+    var comparison by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
     var window by remember { mutableStateOf("1 min") }
     var now by remember { mutableStateOf(epochMillis()) }
     LaunchedEffect(Unit) { while(true) { now=epochMillis();delay(5000) } }
@@ -50,6 +58,26 @@ import kotlinx.coroutines.delay
             stats.activity.asReversed().take(5).forEach { event ->
                 Text("${londonDateTime(event.at).replace('T',' ')} · ${event.message}",
                     color=sky,fontSize=12.sp)
+            }
+        }
+        Text("Authentication diagnostics",fontWeight=FontWeight.Bold)
+        Text("Requests use a query parameter named subscription-key or app_key. The configured key is never shown here.",fontSize=12.sp)
+        TextButton(enabled=!checking,onClick={
+            checking=true
+            scope.launch {
+                try { comparison=api.compareAuthentication() }
+                finally { checking=false }
+            }
+        }) { Text(if(checking) "Comparing…" else "Compare authentication",color=mint) }
+        Text("Runs up to three checks using anonymous, configured and invalid-key controls.",fontSize=12.sp)
+        if(comparison.isNotBlank()) Text(comparison,color=sky,fontSize=12.sp)
+        if(reports.isNotEmpty()) {
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick={clipboard.setText(AnnotatedString(reports.joinToString("\n---\n")))}) { Text("Copy reports",color=mint) }
+                TextButton(onClick={api.diagnostics.clear()}) { Text("Clear",color=coral) }
+            }
+            reports.asReversed().take(3).forEach { report ->
+                Text(report,color=sky,fontSize=11.sp)
             }
         }
         Text("Counts cover this connection session. Each key follows its own retry delay.",

@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 
 actual fun readStore(): String? = NSUserDefaults.standardUserDefaults.stringForKey("race")
 actual fun writeStore(value: String) { NSUserDefaults.standardUserDefaults.setObject(value,forKey="race") }
+actual fun readTflDiagnostics():String? = NSUserDefaults.standardUserDefaults.stringForKey("tfl_diagnostics")
+actual fun writeTflDiagnostics(value:String) { NSUserDefaults.standardUserDefaults.setObject(value,forKey="tfl_diagnostics") }
 actual fun epochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 actual fun platformName() = "iOS"
 

@@ -143,6 +143,7 @@ data class ConnectionStats(
 /** One connection is shared by planning, search and route details for the app session. */
 class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRIPTION,private val backup:String="") {
     private val client=HttpClient()
+    val diagnostics=TflDiagnostics(listOf(key,backup,"metro-invalid-control-key"))
     private val authMutex=Mutex()
     private var resolved:TflAuth?=null
     private val mutableStats=MutableStateFlow(ConnectionStats(active=if(key.isBlank()) "Anonymous" else "Primary"))
@@ -171,6 +172,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { count(slot,false,false);throw e }
         try {
+            if(response.status.value !in 200..299) diagnostics.record(response,slot,auth.label,endpointKind(url),true)
             response.requireTfLSuccess()
             count(slot,true,false)
             return response
@@ -184,6 +186,33 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             }
             throw TransitHttpError(e.status,e.keyRejected,e.retryAfterMillis,slot)
         }
+    }
+    private fun endpointKind(url:String)=when {
+        url.contains("/Journey/") -> "Journey"
+        url.contains("/Arrivals") -> "Arrivals"
+        url.contains("/Search/") -> "Search"
+        else -> "Connection check"
+    }
+
+    /** Explicit diagnostic controls. Never falls back to another key or retries. */
+    suspend fun compareAuthentication():String {
+        if(key.isBlank()) return "Configure a primary key first."
+        val auth=if(mode==TflAuth.APP_KEY) TflAuth.APP_KEY else TflAuth.SUBSCRIPTION
+        val cooldown=(stats.value.cooldowns["Primary"] ?: 0)-epochMillis()
+        if(cooldown>0) return "Primary cooldown is still active. Try again in ${(cooldown+999)/1000}s."
+        val results=mutableListOf<String>()
+        val probes=listOf(Triple("Anonymous control","",auth),
+            Triple("Configured key",key,auth),Triple("Invalid-key control","metro-invalid-control-key",auth))
+        for((label,secret,method) in probes) {
+            try {
+                val response=client.get("https://api.tfl.gov.uk/StopPoint/Meta/Modes") { authenticate(secret,method) }
+                diagnostics.record(response,label,if(secret.isBlank()) "No key" else method.label,"Authentication comparison",true)
+                results.add("$label · HTTP ${response.status.value}")
+                if(response.status.value==429) break
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { results.add("$label · Network error");break }
+        }
+        return results.joinToString("\n")
     }
     private suspend fun probe(auth:TflAuth) {
         send("https://api.tfl.gov.uk/StopPoint/Meta/Modes",if(key.isBlank()) "Anonymous" else "Primary",key,auth) {}

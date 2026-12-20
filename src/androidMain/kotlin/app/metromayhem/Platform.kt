@@ -25,6 +25,8 @@ class MainActivity : ComponentActivity() {
 }
 actual fun readStore(): String? = RaceApplication.context.getSharedPreferences("race",0).getString("state",null)
 actual fun writeStore(value: String) { RaceApplication.context.getSharedPreferences("race",0).edit().putString("state",value).apply() }
+actual fun readTflDiagnostics():String? = RaceApplication.context.getSharedPreferences("tfl_diagnostics",0).getString("reports",null)
+actual fun writeTflDiagnostics(value:String) { RaceApplication.context.getSharedPreferences("tfl_diagnostics",0).edit().putString("reports",value).apply() }
 actual fun epochMillis() = System.currentTimeMillis()
 actual fun platformName() = "Android"
 
