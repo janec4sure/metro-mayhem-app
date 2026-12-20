@@ -46,3 +46,21 @@ Add `--journey-from ID --journey-to ID` to test Journey instead of Modes.
 Use a small test first. Increase the rate only within your subscription and
 TfL's permitted usage. A 500-request run is not necessary to establish that
 a key is recognized. Proxy operators can see the destination host and timing.
+
+## In-app proxy routing
+
+Settings → TfL connection → Configure TfL proxies accepts the Webshare
+IP:port:username:password text list. Enabling it routes TfL requests through
+the configured endpoints for the current app session. The list is held in
+memory and must be imported again after restarting the app. Map tiles and
+other services are unaffected.
+
+Android uses OkHttp CONNECT authentication. iOS uses a dedicated ephemeral
+URLSession with HTTP and HTTPS proxy settings and system TLS validation.
+The iOS implementation checks task metrics for a proxy connection. Both
+platforms stop proxy routing after a TfL 429 until the shared cooldown ends.
+The test screen supports the same proxy list on both platforms.
+
+A successful Modes test does not establish the Journey quota or prove that
+TfL applies a particular limit per IP. Use the Journey test for a closer
+comparison with planning traffic, within the subscribed allowance.

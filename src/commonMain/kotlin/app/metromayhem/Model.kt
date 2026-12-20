@@ -111,14 +111,17 @@ class TransitHttpError(val status:Int, val keyRejected:Boolean=false, val retryA
 
 // TfL can return 429 for an invalid app key. Inspect the response without retaining
 // or displaying its body, which may contain credential details.
-private suspend fun HttpResponse.requireTfLSuccess() {
-    if(status.value in 200..299) return
-    val body=bodyAsText().lowercase()
-    val rejected=status.value==401 || status.value==403 ||
+data class TflReply(val status:Int,val body:String,val retryAfter:String?=null)
+expect suspend fun fetchTflViaProxy(url:String,proxy:TestProxy):TflReply
+
+private fun TflReply.requireTfLSuccess() {
+    if(status in 200..299) return
+    val body=body.lowercase()
+    val rejected=status==401 || status==403 ||
         ((body.contains("key") || body.contains("subscription")) &&
             (body.contains("invalid") || body.contains("not valid") || body.contains("not found") || body.contains("rejected")))
-    val retrySeconds=headers["Retry-After"]?.toLongOrNull()?.coerceIn(1,3600) ?: 60L
-    throw TransitHttpError(status.value,rejected,retrySeconds*1000)
+    val retrySeconds=retryAfter?.toLongOrNull()?.coerceIn(1,3600) ?: 60L
+    throw TransitHttpError(status,rejected,retrySeconds*1000)
 }
 class NoJourney:Exception("TfL returned no journeys")
 
@@ -141,8 +144,12 @@ data class ConnectionStats(
 )
 
 /** One connection is shared by planning, search and route details for the app session. */
-class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRIPTION,private val backup:String="") {
+class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRIPTION,private val backup:String="",
+              private val proxies:List<TestProxy> = emptyList()) {
+    private val proxyMutex=Mutex()
+    private var nextProxy=0
     private val client=HttpClient()
+    fun close() { client.close() }
     private val authMutex=Mutex()
     private var resolved:TflAuth?=null
     private val mutableStats=MutableStateFlow(ConnectionStats(active=if(key.isBlank()) "Anonymous" else "Primary"))
@@ -162,12 +169,23 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
         if(secret.isNotBlank()) parameter(if(auth==TflAuth.APP_KEY) "app_key" else "subscription-key",secret)
     }
     private suspend fun send(url:String,slot:String,secret:String,auth:TflAuth,
-                             block:HttpRequestBuilder.()->Unit):HttpResponse {
+                             block:HttpRequestBuilder.()->Unit):TflReply {
         val state=stats.value
         val remaining=(state.cooldowns[slot] ?: 0)-epochMillis()
         if(remaining>0) throw TransitHttpError(429,false,remaining,slot)
         val response=try {
-            client.get(url) { authenticate(secret,auth);block() }
+            if(proxies.isNotEmpty()) {
+                val proxy=proxyMutex.withLock {
+                    val selected=proxies[nextProxy]
+                    nextProxy=(nextProxy+1)%proxies.size
+                    selected
+                }
+                val request=HttpRequestBuilder().apply { url(url);authenticate(secret,auth);block() }
+                fetchTflViaProxy(request.build().url.toString(),proxy)
+            } else {
+                val direct=client.get(url) { authenticate(secret,auth);block() }
+                TflReply(direct.status.value,direct.bodyAsText(),direct.headers["Retry-After"])
+            }
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { count(slot,false,false);throw e }
         try {
@@ -179,7 +197,11 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             count(slot,false,limited)
             if(limited) {
                 val until=epochMillis()+e.retryAfterMillis
-                mutableStats.update { it.copy(cooldowns=it.cooldowns+(slot to maxOf(it.cooldowns[slot] ?: 0,until)),limitedKey=slot) }
+                mutableStats.update {
+                    val slots=if(proxies.isNotEmpty()) listOf("Primary","Backup","Anonymous") else listOf(slot)
+                    val cooldowns=slots.associateWith { name -> maxOf(it.cooldowns[name] ?: 0,until) }
+                    it.copy(cooldowns=it.cooldowns+cooldowns,limitedKey=slot)
+                }
                 event("Rate limited · $slot")
             }
             throw TransitHttpError(e.status,e.keyRejected,e.retryAfterMillis,slot)
@@ -222,7 +244,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             event("Switched to $slot · $reason")
         }
     }
-    private suspend fun request(url:String,block:HttpRequestBuilder.()->Unit={}):HttpResponse {
+    private suspend fun request(url:String,block:HttpRequestBuilder.()->Unit={}):TflReply {
         val auth=resolveMode()
         val primary=if(key.isBlank()) "Anonymous" else "Primary"
         val hasBackup=key.isNotBlank() && backup.isNotBlank()
@@ -249,6 +271,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 last=e
+                if(proxies.isNotEmpty() && e is TransitHttpError && e.status==429 && !e.keyRejected) throw e
                 val retryable=e !is TransitHttpError || e.keyRejected || e.status==429 || e.status>=500
                 if(!retryable) throw e
                 reason=when {
@@ -277,7 +300,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
         val response = request("https://api.tfl.gov.uk/StopPoint/Search/${query}") {
             parameter("modes","tube,dlr,overground,elizabeth-line")
         }
-        return json.parseToJsonElement(response.bodyAsText()).obj()["matches"].arr().mapNotNull {
+        return json.parseToJsonElement(response.body).obj()["matches"].arr().mapNotNull {
             val o=it.obj(); val id=o["id"].str(); val name=o["name"].str()
             if(id.isBlank() || name.isBlank()) null else Origin(id,name)
         }.distinctBy { it.id }.take(8)
@@ -292,7 +315,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
                 parameter("timeIs","Departing")
             }
         }
-        val journeys = json.parseToJsonElement(response.bodyAsText()).obj()["journeys"].arr()
+        val journeys = json.parseToJsonElement(response.body).obj()["journeys"].arr()
         val j = journeys.map { it.obj() }.filter { it["duration"].num()>0 }.minByOrNull { it["duration"].num() } ?: throw NoJourney()
         return Estimate(j["duration"].num(),j["legs"].arr().map { val l=it.obj()
             Leg(l["mode"].obj()["name"].str(),l["instruction"].obj()["summary"].str().ifBlank { "Continue" },l["duration"].num(),
@@ -304,7 +327,7 @@ class Transit(private val key:String="",private val mode:TflAuth=TflAuth.SUBSCRI
     suspend fun arrivals(stop:String):List<Arrival> {
         val response=request("https://api.tfl.gov.uk/StopPoint/$stop/Arrivals") {
         }
-        return json.parseToJsonElement(response.bodyAsText()).arr().map {
+        return json.parseToJsonElement(response.body).arr().map {
             val a=it.obj()
             Arrival(a["lineName"].str(),a["destinationName"].str(),a["platformName"].str(),a["timeToStation"].num())
         }.sortedBy { it.seconds }.take(8)

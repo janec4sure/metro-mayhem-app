@@ -93,7 +93,12 @@ private val shape=RoundedCornerShape(20.dp)
     var retainedPlan by remember { mutableStateOf(false) }
     var retryAt by remember { mutableStateOf(0L) }
     var searchError by remember { mutableStateOf(false) }
-    val api=remember(key,auth,backupKey) { Transit(key,auth,backupKey) }
+    var tflProxies by remember { mutableStateOf(emptyList<TestProxy>()) }
+    var useTflProxies by remember { mutableStateOf(false) }
+    val api=remember(key,auth,backupKey,tflProxies,useTflProxies) {
+        Transit(key,auth,backupKey,if(useTflProxies) tflProxies else emptyList())
+    }
+    DisposableEffect(api) { onDispose { api.close() } }
     var testingTfl by remember { mutableStateOf(false) }
     var testCooldown by remember { mutableLongStateOf(0L) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
@@ -656,6 +661,8 @@ private val shape=RoundedCornerShape(20.dp)
                             Action("Configure keys",{dialog="key"})
                             Action("Check TfL connection",{dialog="checkTfl"})
                             Action("Rate-limit test",{dialog="rateTest"})
+                            Text(if(useTflProxies) "Proxy routing · ${tflProxies.size} endpoints" else "Direct connection",color=muted,fontSize=12.sp)
+                            Action("Configure TfL proxies",{dialog="proxySettings"})
                             ConnectionDetails(api,backupKey.isNotBlank())
                             Text("Anonymous access is rate limited. The key is stored in local app preferences.",color=muted,fontSize=12.sp)
                         }
@@ -736,8 +743,11 @@ private val shape=RoundedCornerShape(20.dp)
                     }) {Text("Confirm done",color=lime)}},
                     dismissButton={TextButton(onClick={dialog=""}) {Text("Cancel",color=muted)}})
             }
+            "proxySettings" -> TflProxySettingsDialog(tflProxies,useTflProxies,
+                onApply={list,enabled -> tflProxies=list;useTflProxies=enabled;dialog="";refresh++},
+                onClose={dialog=""})
             "rateTest" -> TflRateTestDialog(key,auth,
-                maxOf(testCooldown,api.stats.value.cooldowns.values.maxOrNull() ?: 0L),
+                maxOf(testCooldown,api.stats.value.cooldowns.values.maxOrNull() ?: 0L),tflProxies,
                 onRunning={testingTfl=it},onCooldown={testCooldown=maxOf(testCooldown,it)},onClose={dialog=""})
             "checkTfl" -> {
                 var result by remember { mutableStateOf("Checking TfL…") }

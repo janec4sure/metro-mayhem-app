@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
+import io.ktor.http.URLBuilder
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -17,7 +18,18 @@ import kotlinx.coroutines.sync.withPermit
 class TestProxy(val host:String,val port:Int,val username:String,val password:String)
 data class ProxyProbe(val status:Int,val retrySeconds:Long=0,val keyRejected:Boolean=false)
 expect val supportsTflProxyTest:Boolean
-expect suspend fun probeTflProxy(proxy:TestProxy,key:String,auth:TflAuth,journey:Boolean):ProxyProbe
+suspend fun probeTflProxy(proxy:TestProxy,key:String,auth:TflAuth,journey:Boolean):ProxyProbe {
+    val path=if(journey) "/Journey/JourneyResults/940GZZLUBST/to/940GZZLUWSM" else "/StopPoint/Meta/Modes"
+    val url=URLBuilder("https://api.tfl.gov.uk$path").apply {
+        parameters.append(if(auth==TflAuth.APP_KEY) "app_key" else "subscription-key",key)
+    }.buildString()
+    val response=fetchTflViaProxy(url,proxy)
+    val body=response.body.take(2048).lowercase()
+    val rejected=response.status==401 || response.status==403 ||
+        ((body.contains("key") || body.contains("subscription")) &&
+            (body.contains("invalid") || body.contains("not valid") || body.contains("rejected")))
+    return ProxyProbe(response.status,response.retryAfter?.toLongOrNull() ?: 60L,rejected)
+}
 
 fun parseTestProxies(input:String):List<TestProxy>? {
     val lines=input.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -39,9 +51,9 @@ fun parseTestProxies(input:String):List<TestProxy>? {
 data class ProbeCount(val ok:Int=0,val limited:Int=0,val failed:Int=0)
 
 @Composable
-fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,
+fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,initialProxies:List<TestProxy>,
                       onRunning:(Boolean)->Unit,onCooldown:(Long)->Unit,onClose:()->Unit) {
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(formatTestProxies(initialProxies)) }
     var target by remember { mutableIntStateOf(300) }
     var journey by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
@@ -127,7 +139,7 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,
     AlertDialog(onDismissRequest={ if(!running) onClose() },containerColor=androidx.compose.ui.graphics.Color(0xff192633),
         title={Text("TfL rate-limit test")},
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(!supportsTflProxyTest) Text("Proxy testing is available on Android.")
+            if(!supportsTflProxyTest) Text("Proxy testing is unavailable on this platform.")
             else {
                 Text("Paste the Webshare list as IP:port:username:password, one per line. It is kept only while this dialog is open.")
                 OutlinedTextField(input,{input=it},label={Text("Private proxy list")},minLines=2,maxLines=4,
@@ -169,3 +181,32 @@ fun TflRateTestDialog(key:String,auth:TflAuth,cooldownUntil:Long,
 }
 
 private fun Map<Int,ProbeCount>.toSortedMapCompat()=entries.sortedBy { it.key }
+
+fun formatTestProxies(proxies:List<TestProxy>) =
+    proxies.joinToString("\n") { "${it.host}:${it.port}:${it.username}:${it.password}" }
+
+@Composable
+fun TflProxySettingsDialog(proxies:List<TestProxy>,enabled:Boolean,
+                           onApply:(List<TestProxy>,Boolean)->Unit,onClose:()->Unit) {
+    var input by remember { mutableStateOf(formatTestProxies(proxies)) }
+    var error by remember { mutableStateOf("") }
+    val parsed=remember(input) { parseTestProxies(input) }
+    AlertDialog(onDismissRequest=onClose,containerColor=androidx.compose.ui.graphics.Color(0xff192633),
+        title={Text("TfL proxy routing")},
+        text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(if(enabled) "Proxy routing is enabled for this session." else "Direct connections are enabled.")
+            Text("Import your Webshare list or paste IP:port:username:password, one per line.")
+            OutlinedTextField(input,{input=it;error=""},label={Text("Private proxy list")},minLines=2,maxLines=4,
+                visualTransformation=PasswordVisualTransformation())
+            CsvFileAction({input=it;error=""},{error=it})
+            Text(if(parsed==null) "No valid proxy list" else "${parsed.size} endpoints ready")
+            Text("TfL requests will rotate across these proxies. A 429 pauses all proxy requests. The list stays in memory for this app session.")
+            Text("The proxy provider receives proxy credentials and sees the TfL host. TfL traffic remains protected by HTTPS.")
+            if(error.isNotBlank()) Text(error)
+        }},
+        confirmButton={TextButton(enabled=parsed!=null,onClick={onApply(parsed ?: emptyList(),true)}) { Text("Enable proxies") }},
+        dismissButton={Row {
+            TextButton(onClick={onApply(emptyList(),false)}) { Text("Use direct") }
+            TextButton(onClick=onClose) { Text("Cancel") }
+        }})
+}
