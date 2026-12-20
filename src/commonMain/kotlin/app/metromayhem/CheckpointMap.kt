@@ -54,7 +54,7 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
     arrivalMinutes:List<Int> = emptyList(), showPlan:Boolean=true,
     committedRoute:Estimate?=null, committedPoint:Checkpoint?=null,
     trace:List<TraceRequest> = emptyList(), selectedEdges:Set<Pair<String,String>> = emptySet(),
-    showDiscarded:Boolean=false
+    showDiscarded:Boolean=false,showExplored:Boolean=false
 ) {
     val markers=remember(points) { points.mapNotNull { p ->
         StationDistances.position(p.station,p.stationLabel)?.let { MapPoint(p,it.first,it.second) }
@@ -178,6 +178,7 @@ private fun fitMap(points:List<MapPoint>,here:Pair<Double,Double>?,size:IntSize)
                     val chosen=(event.from to event.to) in selectedEdges
                     // The proposed route already renders this connection, including its geometry.
                     val inFlight=event.status=="Requesting"
+                    if(!showExplored && !inFlight) continue
                     if(chosen && showPlan && !inFlight) continue
                     val hasChoice=selectedEdges.any { it.first==event.from }
                     if(!showDiscarded && hasChoice && !chosen && !inFlight) continue

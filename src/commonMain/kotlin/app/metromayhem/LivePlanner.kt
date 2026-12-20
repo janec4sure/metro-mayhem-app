@@ -94,6 +94,8 @@ data class TraceSelection(val edges:Set<Pair<String,String>>)
 class LivePlanner(private val api: Transit, keyed: Boolean) {
     private val queueState=MutableStateFlow(RequestQueue())
     val queue=queueState.asStateFlow()
+    private val searchState=MutableStateFlow("Idle")
+    val searchStatus=searchState.asStateFlow()
     fun pacingMillis()=gate.pacingMillis()
     var onTrace:((TraceRequest)->Unit)?=null
     var onSelection:((TraceSelection)->Unit)?=null
@@ -167,6 +169,8 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
     suspend fun build(origin:Origin, all:List<Checkpoint>, deadline:Long, buffer:Int,
                       finish:Origin?, reserve:Int, forcedId:String?, simulationTime:String?=null,
                       simulationBudget:Int?=null, startAt:Long?=null, walkingSpeed:Int=48, publish:(LivePlan)->Unit) = coroutineScope {
+        searchState.value="Searching · checking starting routes"
+        try {
         val points=all.filter { !it.done }.take(16).map {
             it.copy(station=StationNames.resolve(it.station,it.stationLabel))
         }
@@ -207,6 +211,15 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
             else savedProgress.edges.remove(i to j)
         }
         fun availableMinutes():Int=simulationBudget ?: ((deadline-maxOf(epochMillis(),startAt ?: 0L))/60000).toInt().coerceAtLeast(0)
+        fun paused():Boolean {
+            val reason=when {
+                RouteIssue.RATE_LIMIT in issues -> "Paused · TfL rate limit"
+                RouteIssue.KEY_REJECTED in issues -> "Paused · TfL rejected key"
+                else -> return false
+            }
+            searchState.value=reason
+            return true
+        }
         var total=n + minOf(n*(n-1),48) + if(finish==null) 0 else n+1
         suspend fun update():Plan {
             val budget=availableMinutes()
@@ -231,7 +244,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 if(e==null) failed++ else { first[i]=e;travel[n][i]=e.minutes }
             }
             update()
-            if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
+            if(paused()) return@coroutineScope
         }
         if(end!=null && finish!=null) {
             val sources=points.map { it.station }+originId
@@ -243,7 +256,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                     if(e==null) failed++ else end[i]=e.minutes
                 }
                 update()
-                if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
+                if(paused()) return@coroutineScope
             }
         }
         update()
@@ -273,6 +286,7 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         }.also { localEstimateCache=localKey to it }
         val edgeBudget=minOf(n*(n-1),48)
         while(attempted.size<edgeBudget) {
+            searchState.value="Searching · candidate links ${attempted.size}/$edgeBudget"
             val budget=availableMinutes()
             val batch=suggestEdges(travel,rewards,service,budget,buffer,end,reserve,forced,
                 attempted,minOf(12,edgeBudget-attempted.size),localCosts)
@@ -290,13 +304,17 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
                 }
             }
             update()
-            if(RouteIssue.RATE_LIMIT in issues || RouteIssue.KEY_REJECTED in issues) return@coroutineScope
+            if(paused()) return@coroutineScope
         }
         total=checked
         // Verify the chosen sequence in order. Each departure follows the
         // preceding arrival, task and buffer, even when the duration is unchanged.
         val candidate=update()
-        if(candidate.order.isEmpty()) return@coroutineScope
+        if(candidate.order.isEmpty()) {
+            searchState.value="Search complete · no feasible verified route"
+            return@coroutineScope
+        }
+        searchState.value="Searching · verifying selected route"
         val verified=mutableListOf<Estimate>()
         val order=mutableListOf<Int>()
         var elapsed=0
@@ -327,7 +345,15 @@ class LivePlanner(private val api: Transit, keyed: Boolean) {
         onSelection?.invoke(TraceSelection(finalOrder.mapIndexed { index,i ->
             (if(index==0) originId else points[finalOrder[index-1]].station) to points[i].station
         }.toSet()))
+        if(!paused()) searchState.value=when {
+            !complete -> "Search complete · verification stopped early"
+            attempted.size>=edgeBudget && edgeBudget>0 -> "Search complete · candidate limit reached"
+            else -> "Search complete · no more suggested links"
+        }
         publish(LivePlan(finalPlan,points,finalOrder.firstOrNull()?.let { verified.first() },
             checked,total,failed,epochMillis(),verified.take(finalOrder.size),first.toList(),forecastChecked,issues.toMap()))
+        } finally {
+            if(searchState.value.startsWith("Searching")) searchState.value="Search stopped"
+        }
     }
 }

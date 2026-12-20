@@ -6,8 +6,8 @@ plugins {
 }
 val generateBuildInfo by tasks.registering {
     val output = layout.buildDirectory.dir("generated/buildInfo/commonMain")
-    val appVersion = "2.6.1"
-    val appBuild = 48
+    val appVersion = "2.6.2"
+    val appBuild = 49
     outputs.dir(output)
     inputs.property("version",appVersion)
     inputs.property("build",appBuild)
@@ -47,8 +47,8 @@ android {
         applicationId = "app.metromayhem.race"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "2.6.1"
+        versionCode = 49
+        versionName = "2.6.2"
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
     sourceSets["main"].res.srcDir("src/androidMain/res")

@@ -77,6 +77,7 @@ private val shape=RoundedCornerShape(20.dp)
     val trace=remember { mutableStateMapOf<Triple<String,String,String>,TraceRequest>() }
     var traceSelection by remember { mutableStateOf(emptySet<Pair<String,String>>()) }
     var showDiscarded by remember { mutableStateOf(false) }
+    var showExplored by remember { mutableStateOf(false) }
     var reserve by remember { mutableStateOf(saved?.reserve ?: 10) }
     var key by remember { mutableStateOf(saved?.key ?: "") }
     var auth by remember { mutableStateOf(saved?.auth ?: TflAuth.SUBSCRIPTION) }
@@ -103,6 +104,7 @@ private val shape=RoundedCornerShape(20.dp)
     var testCooldown by remember { mutableLongStateOf(0L) }
     val planner=remember(api) { LivePlanner(api,key.isNotBlank()) }
     val requestQueue by planner.queue.collectAsState()
+    val searchStatus by planner.searchStatus.collectAsState()
     SideEffect {
         planner.onTrace=if(geekMode) { event ->
             trace[Triple(event.from,event.to,event.departure)]=event
@@ -111,7 +113,7 @@ private val shape=RoundedCornerShape(20.dp)
         planner.onSelection=if(geekMode) { selection -> traceSelection=selection.edges } else null
     }
     LaunchedEffect(geekMode) {
-        if(!geekMode) { trace.clear();traceSelection=emptySet();showDiscarded=false }
+        if(!geekMode) { trace.clear();traceSelection=emptySet();showDiscarded=false;showExplored=false }
     }
     TrackLocation(tracking,{next ->
         if(locationMoved(origin,next)) origin=next
@@ -557,7 +559,7 @@ private val shape=RoundedCornerShape(20.dp)
                             CheckpointMap(visible,origin,Modifier.fillMaxSize(),
                                 feasible,planningOrigin,arrivalMinutes,showPlan,
                                 activeCommitment?.route,committedPoint?.takeIf { activeCommitment!=null },
-                                if(geekMode) trace.values.toList() else emptyList(),traceSelection,showDiscarded)
+                                if(geekMode) trace.values.toList() else emptyList(),traceSelection,showDiscarded,showExplored)
                             Box(Modifier.align(Alignment.TopStart).padding(10.dp)) {
                                 FilledTonalButton(onClick={options=true},
                                     colors=ButtonDefaults.filledTonalButtonColors(containerColor=Color.White,contentColor=Color(0xff16303b))) {
@@ -574,7 +576,9 @@ private val shape=RoundedCornerShape(20.dp)
                                     if(geekMode) DropdownMenuItem(text={Text("Run fresh exploration",color=ink)},onClick={
                                         trace.clear();traceSelection=emptySet();planner.invalidate();refresh++;options=false
                                     })
-                                    if(geekMode) DropdownMenuItem(text={Text("Show discarded requests",color=ink)},
+                                    if(geekMode) DropdownMenuItem(text={Text("Show explored links",color=ink)},
+                                        leadingIcon={Checkbox(showExplored,onCheckedChange=null)},onClick={showExplored=!showExplored})
+                                    if(geekMode && showExplored) DropdownMenuItem(text={Text("Show discarded requests",color=ink)},
                                         leadingIcon={Checkbox(showDiscarded,onCheckedChange=null)},onClick={showDiscarded=!showDiscarded})
                                     DropdownMenuItem(text={Text("Map legend",color=ink)},onClick={options=false;dialog="mapLegend"})
                                 }
@@ -593,6 +597,7 @@ private val shape=RoundedCornerShape(20.dp)
                                         color=Color(0xff16303b),fontSize=11.sp)
                                     Text("${requestQueue.queued} queued · ${requestQueue.active} active",
                                         color=Color(0xff16303b),fontSize=12.sp,fontWeight=FontWeight.Bold)
+                                    Text(searchStatus,color=Color(0xff16303b),fontSize=11.sp)
                                     if(cooldown>0) Text("TfL cooldown · ${countdown(cooldown)}",
                                         color=Color(0xffa34012),fontSize=12.sp)
                                     else if(pacing>0) Text("Request pacing · ${countdown(pacing)}",
@@ -684,7 +689,7 @@ private val shape=RoundedCornerShape(20.dp)
         when(dialog) {
             "mapLegend" -> AlertDialog(onDismissRequest={dialog=""},containerColor=panel,
                 title={Text("Map legend",color=ink)},
-                text={Text("Numbered stops follow the proposed plan. Solid lines show TfL journey paths where available. Dashed lines indicate missing path data. Green circles show checkpoint radii. The blue dot shows your location. Geek mode shows green selected links, orange requests in progress, purple explored links and red failures. Exploration links connect endpoints. Tap a stop for details.",color=muted)},
+                text={Text("Numbered stops follow the proposed plan. Solid lines show TfL journey paths where available. Dashed lines indicate missing path data. Green circles show checkpoint radii. The blue dot shows your location. Geek mode shows orange requests in progress. Enable Show explored links for historical purple links and red failures. Exploration links connect endpoints. Tap a stop for details.",color=muted)},
                 confirmButton={TextButton(onClick={dialog=""}) {Text("Done",color=lime)}})
             "raceFinish" -> RaceFinishDialog(deadline,onDismiss={dialog=""},onSave={deadline=it;dialog=""})
             "simulation" -> SimulationDialog(simTime ?: londonNow(),mins.toInt().coerceIn(1,1440),
